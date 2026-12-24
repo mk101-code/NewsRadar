@@ -1,0 +1,16 @@
+# 构建产物与本地环境（不要提交）
+build/
+app/build/
+.gradle/
+.idea/
+*.iml
+local.properties
+captures/
+*.log
+
+# 签名密钥与口令：绝对不要上传到任何公开仓库，否则别人可用同签名覆盖安装你的应用
+keystore/
+*.jks
+*.keystore
+*.p12
+keystore.properties

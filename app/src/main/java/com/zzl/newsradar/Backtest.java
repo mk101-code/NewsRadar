@@ -1,0 +1,264 @@
+package com.zzl.newsradar;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 回测：把量价规则放到个股历史上逐日检验，统计「信号出现后」次日/5 日/10 日上涨的比例。
+ * 这是唯一能对"正确率"给出数字的地方，其余地方不给准确率承诺。
+ */
+public final class Backtest {
+
+    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强"};
+
+    public static final String[] RULE_DESC = {
+            "收盘创 20 日新高 + 成交量放大到 5 日均量 1.8 倍 + 当日涨幅 1%~9%",
+            "近 20 日跌超 12% + 当日收阳 + 成交量高于 5 日均量 1.2 倍",
+            "MA5>MA10>MA20 + 收盘创 10 日新高 + 当日涨幅小于 7%",
+            "连续 3 日上涨 + 累计涨幅小于 15% + 成交量未明显放大"
+    };
+
+    public interface Progress {
+        void onProgress(int done, int total);
+    }
+
+    public static class Result {
+        public int stocks = 0;
+        public int signals = 0;
+        public int win1 = 0, win5 = 0, win10 = 0;
+        public int n1 = 0, n5 = 0, n10 = 0;
+        public double avg1 = 0, avg5 = 0, avg10 = 0;
+        public String range = "";
+        public String text = "";
+    }
+
+    private Backtest() {
+    }
+
+    /** 策略没有直接的历史可回测，用一条最接近的 K 线规则做参考 */
+    public static int ruleForStrategy(int idx) {
+        switch (idx) {
+            case 0: return 3;           // 资金潜伏 → 温和走强
+            case 2:
+            case 3: return 0;           // 主力抢筹 / 放量领涨 → 放量突破
+            case 4: return 3;           // 低估值蓝筹 → 温和走强
+            case 5: return 1;           // 超跌待反弹 → 超跌反弹
+            default: return 2;          // 综合评分 → 均线多头
+        }
+    }
+
+    public static Result run(List<Stock> pool, int ruleIdx, int sampleSize, Progress cb) {
+        return run(pool, ruleIdx, sampleSize, 260, cb);
+    }
+
+    public static Result run(List<Stock> pool, int ruleIdx, int sampleSize, int limit, Progress cb) {
+        Result r = new Result();
+        if (pool == null || pool.isEmpty()) {
+            r.text = "股票池为空，先刷新行情再回测。";
+            return r;
+        }
+        List<Stock> pick = new ArrayList<>(pool);
+        Collections.shuffle(pick, new Random(20261223L));
+        if (pick.size() > sampleSize) pick = pick.subList(0, sampleSize);
+        final List<Stock> sample = pick;
+
+        final List<List<KBar>> bars = new ArrayList<>();
+        for (int i = 0; i < sample.size(); i++) bars.add(null);
+
+        ExecutorService es = Executors.newFixedThreadPool(5);
+        final CountDownLatch latch = new CountDownLatch(sample.size());
+        final AtomicInteger done = new AtomicInteger(0);
+        for (int i = 0; i < sample.size(); i++) {
+            final int idx = i;
+            es.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        bars.set(idx, StockApi.kline(sample.get(idx).secid(), limit));
+                    } catch (Exception ignore) {
+                    } finally {
+                        int d = done.incrementAndGet();
+                        if (cb != null) cb.onProgress(d, sample.size());
+                        latch.countDown();
+                    }
+                }
+            });
+        }
+        try {
+            latch.await(90, TimeUnit.SECONDS);
+        } catch (InterruptedException ignore) {
+        }
+        es.shutdownNow();
+
+        int sig = 0, w1 = 0, w5 = 0, w10 = 0, n1 = 0, n5 = 0, n10 = 0;
+        double s1 = 0, s5 = 0, s10 = 0;
+        double winSum = 0, loseSum = 0;
+        int winN = 0, loseN = 0;
+        int okStocks = 0;
+        String minDate = "9999", maxDate = "0000";
+
+        for (List<KBar> b : bars) {
+            if (b == null || b.size() < 40) continue;
+            okStocks++;
+            if (b.get(0).date.compareTo(minDate) < 0) minDate = b.get(0).date;
+            String last = b.get(b.size() - 1).date;
+            if (last.compareTo(maxDate) > 0) maxDate = last;
+
+            for (int i = 25; i < b.size(); i++) {
+                if (!hit(b, i, ruleIdx)) continue;
+                sig++;
+                double base = b.get(i).close;
+                if (i + 1 < b.size()) {
+                    double r1 = b.get(i + 1).close / base - 1;
+                    n1++;
+                    s1 += r1;
+                    if (r1 > 0) {
+                        w1++;
+                        winSum += r1;
+                        winN++;
+                    } else {
+                        loseSum += Math.abs(r1);
+                        loseN++;
+                    }
+                }
+                if (i + 5 < b.size()) {
+                    double r5 = b.get(i + 5).close / base - 1;
+                    n5++;
+                    s5 += r5;
+                    if (r5 > 0) w5++;
+                }
+                if (i + 10 < b.size()) {
+                    double r10 = b.get(i + 10).close / base - 1;
+                    n10++;
+                    s10 += r10;
+                    if (r10 > 0) w10++;
+                }
+            }
+        }
+
+        r.stocks = okStocks;
+        r.signals = sig;
+        r.win1 = w1;
+        r.win5 = w5;
+        r.win10 = w10;
+        r.n1 = n1;
+        r.n5 = n5;
+        r.n10 = n10;
+        r.avg1 = n1 > 0 ? s1 / n1 * 100 : 0;
+        r.avg5 = n5 > 0 ? s5 / n5 * 100 : 0;
+        r.avg10 = n10 > 0 ? s10 / n10 * 100 : 0;
+        r.range = okStocks > 0 ? minDate + " ~ " + maxDate : "-";
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("规则：").append(RULES[ruleIdx]).append("\n");
+        sb.append("定义：").append(RULE_DESC[ruleIdx]).append("\n\n");
+        sb.append("样本股票：").append(okStocks).append(" 只（随机抽取，K线不足 40 根的不计）\n");
+        sb.append("时间区间：").append(r.range).append("\n");
+        sb.append("信号次数：").append(sig).append(" 次\n\n");
+
+        if (sig == 0) {
+            sb.append("区间内没有触发任何信号，无法统计。可以换规则或提高样本数再试。\n");
+        } else {
+            sb.append("次日上涨概率：").append(pct(w1, n1))
+                    .append("（").append(w1).append("/").append(n1).append("）\n");
+            sb.append("5 日上涨概率：").append(pct(w5, n5))
+                    .append("（").append(w5).append("/").append(n5).append("）\n");
+            sb.append("10 日上涨概率：").append(pct(w10, n10))
+                    .append("（").append(w10).append("/").append(n10).append("）\n\n");
+            sb.append("平均次日收益：").append(sign(r.avg1)).append("%\n");
+            sb.append("平均 5 日收益：").append(sign(r.avg5)).append("%\n");
+            sb.append("平均 10 日收益：").append(sign(r.avg10)).append("%\n\n");
+            sb.append("盈亏比（次日，平均盈利/平均亏损）：")
+                    .append(profitLoss(winSum, winN, loseSum, loseN)).append("\n");
+        }
+        sb.append("\n读法：这只是该规则在这批股票历史上的统计结果，"
+                + "未扣除交易成本(约 0.1%/次往返)，样本只包含当前仍在交易的股票（有幸存者偏差），"
+                + "所以它不是未来收益的保证，只能用来判断规则本身有没有微弱优势。");
+        r.text = sb.toString();
+        return r;
+    }
+
+    private static String pct(int win, int n) {
+        if (n <= 0) return "样本不足";
+        return String.format(Locale.US, "%.1f%%", win * 100.0 / n);
+    }
+
+    private static String sign(double v) {
+        return String.format(Locale.US, "%+.2f", v);
+    }
+
+    /** 真实盈亏比：次日所有盈利笔均值 / 所有亏损笔均值 */
+    private static String profitLoss(double winSum, int winN, double loseSum, int loseN) {
+        if (winN == 0) return "无盈利样本";
+        if (loseN == 0) return "全部盈利";
+        double avgWin = winSum / winN;
+        double avgLose = loseSum / loseN;
+        if (avgLose <= 0.000001) return "无亏损样本";
+        return String.format(Locale.US, "%.2f（均盈 +%.2f%% / 均亏 -%.2f%%）",
+                avgWin / avgLose, avgWin * 100, avgLose * 100);
+    }
+
+    private static boolean hit(List<KBar> b, int i, int rule) {
+        KBar cur = b.get(i);
+        double chg = i > 0 && b.get(i - 1).close > 0
+                ? (cur.close / b.get(i - 1).close - 1) * 100 : 0;
+
+        switch (rule) {
+            case 0: { // 放量突破
+                double maxHigh = 0;
+                for (int k = i - 20; k < i; k++) maxHigh = Math.max(maxHigh, b.get(k).high);
+                double avg5 = avgVol(b, i - 5, i - 1);
+                return cur.close > maxHigh && avg5 > 0 && cur.volume > avg5 * 1.8
+                        && chg >= 1 && chg <= 9;
+            }
+            case 1: { // 超跌反弹
+                double ref = b.get(i - 20).close;
+                double drop = ref > 0 ? (cur.close / ref - 1) * 100 : 0;
+                double avg5 = avgVol(b, i - 5, i - 1);
+                return drop < -12 && cur.close > cur.open && avg5 > 0
+                        && cur.volume > avg5 * 1.2 && chg > 0;
+            }
+            case 2: { // 均线多头
+                double ma5 = ma(b, i, 5), ma10 = ma(b, i, 10), ma20 = ma(b, i, 20);
+                double maxClose = 0;
+                for (int k = i - 10; k < i; k++) maxClose = Math.max(maxClose, b.get(k).close);
+                return ma5 > ma10 && ma10 > ma20 && cur.close > maxClose && chg < 7;
+            }
+            default: { // 温和走强
+                if (i < 4) return false;
+                boolean up3 = b.get(i).close > b.get(i - 1).close
+                        && b.get(i - 1).close > b.get(i - 2).close
+                        && b.get(i - 2).close > b.get(i - 3).close;
+                double gain = b.get(i - 3).close > 0
+                        ? (cur.close / b.get(i - 3).close - 1) * 100 : 100;
+                double avg5 = avgVol(b, i - 5, i - 1);
+                return up3 && gain < 15 && avg5 > 0 && cur.volume < avg5 * 1.5;
+            }
+        }
+    }
+
+    private static double ma(List<KBar> b, int i, int n) {
+        double s = 0;
+        for (int k = i - n + 1; k <= i; k++) s += b.get(k).close;
+        return s / n;
+    }
+
+    private static double avgVol(List<KBar> b, int from, int to) {
+        if (from < 0) from = 0;
+        double s = 0;
+        int n = 0;
+        for (int k = from; k <= to; k++) {
+            s += b.get(k).volume;
+            n++;
+        }
+        return n > 0 ? s / n : 0;
+    }
+}
