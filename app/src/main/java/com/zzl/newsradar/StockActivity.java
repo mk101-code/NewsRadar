@@ -717,7 +717,7 @@ public class StockActivity extends Activity {
         trackNames.clear();
         trackNames.add("全部赛道");
         if (parentFilter.isEmpty()) {
-            TextView hint = Ui.tv(this, "先在上面选总体板块", 10f, Ui.DIM, false);
+            TextView hint = Ui.tv(this, "点上方总体板块，才展开该板块细分赛道", 10f, Ui.DIM, false);
             hint.setPadding(d(4), d(5), 0, 0);
             trackBoxRef.addView(hint);
         } else {

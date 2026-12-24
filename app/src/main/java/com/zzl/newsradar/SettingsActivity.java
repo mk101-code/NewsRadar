@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.5";
-    private static final int BUILD = 16;
+    private static final String VERSION = "2.6";
+    private static final int BUILD = 17;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,17 +220,20 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.5  build " + BUILD));
+        s4.addView(logTitle("v2.6  build " + BUILD));
+        s4.addView(logBody("· 按同花顺 / 申万主流口径把细分赛道从 46 个扩到 87 个，12 个总体板块全都有细分；资源板块新增动力煤、焦煤与焦炭、煤化工、火电、水电核电、铜铝、黄金、稀土磁材、锂钴镍等细分\n"
+                + "· 资讯流与赛道分析改成两级：默认给全部板块的总体情况，点总体板块才展开该板块细分赛道；板块汇总只给细分赛道条数分布，点细分才看完整影响分析\n"
+                + "· 资讯筛选支持按总体板块过滤；选股页两级赛道栏共用同一套词典，行业映射与代表股代码同步更新，关键词落位加缓存避免刷新变慢\n"
+                + "· 修正设置页更新日志里 v2.4 段落重复显示两次的问题"));
+        s4.addView(logTitle("v2.5  build 16"));
         s4.addView(logBody("· 修复备用行情源下「资金潜伏 / 主力抢筹 / 超跌待反弹」一个都选不出：新增真实个股资金流与日K 补齐（5 分钟缓存），三套策略重新可用\n"
                 + "· 选股新增排序：默认 / 正序 / 倒序，维度为现价或今日涨幅，本地重排不重复联网\n"
                 + "· 新增「长线趋势」策略：用真实日K 聚合周K / 月K，看日线 MA20>MA60、周月连阳、近3月动量与年内回撤，买入依据里逐项列出\n"
                 + "· 赛道改两级：先选总体板块（12 个），再选该板块下细分赛道；板块筛选与赛道筛选可叠加\n"
                 + "· 回测自检：一次拉日K 评估全部 4 条规则，自动切到最优规则、不达标自动开保守模式（门槛 55→66、剔除追高与消息偏空），并弹汇报列出问题与改进提示；目标胜率 90% 是方向不是承诺\n"
-                + "· 连板梯队点股票直接看近 30 日 K 线（蜡烛 + MA5/MA10 + 成交量 + 区间涨跌），不再只跳网页行情"));
+                + "· 连板梯队点股票直接看近 30 日 K 线（蜡烛 + MA5/MA10 + 成交量 + 区间涨跌），不再只跳网页行情\n"
+                + "· 全量复查修复：连板K线详情的开/高/低/收统一取最新一根日K"));
         s4.addView(logTitle("v2.4  build 15"));
-        s4.addView(logBody("· 首个 GitHub 发布版：仓库 mk101-code/NewsRadar 已公开，版本号提到 2.4 用于验证应用内更新链路\n"
-                + "· 打开 App 约每 12 小时自动读 GitHub 最新 Release（带 APK 附件），版本更高即弹窗；下载后校验包名、签名证书与版本号再交系统安装器\n"
-                + "· 设置页「应用更新」已预填 mk101-code/NewsRadar，可直接点「检查更新」"));
         s4.addView(logBody("· 首个 GitHub 发布版：仓库 mk101-code/NewsRadar 已公开，版本号提到 2.4 用于验证应用内更新链路\n"
                 + "· 打开 App 约每 12 小时自动读 GitHub 最新 Release（带 APK 附件），版本更高即弹窗；下载后校验包名、签名证书与版本号再交系统安装器\n"
                 + "· 设置页「应用更新」已预填 mk101-code/NewsRadar，可直接点「检查更新」"));

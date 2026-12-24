@@ -23,10 +23,23 @@ public final class ImpactAnalyzer {
     public static Result analyze(String industry, List<NewsItem> items, int windowDays) {
         Result r = new Result();
         long cutoff = System.currentTimeMillis() - windowDays * 86400000L;
+        // 传入一级板块名时汇总它下面全部细分赛道，传入细分赛道名时只看该赛道，空串 = 全部总体情况
+        List<String> subs = Sector.tracksOfParent(industry);
+        boolean parentMode = !subs.isEmpty();
+        java.util.Set<String> subSet = new java.util.HashSet<>(subs);
         List<NewsItem> hit = new ArrayList<>();
         for (NewsItem it : items) {
             if (it.time > 0 && it.time < cutoff) continue;
-            if (industry == null || industry.isEmpty() || it.industries.contains(industry)) {
+            if (industry == null || industry.isEmpty()) {
+                hit.add(it);
+            } else if (parentMode) {
+                for (String s : it.industries) {
+                    if (subSet.contains(s)) {
+                        hit.add(it);
+                        break;
+                    }
+                }
+            } else if (it.industries.contains(industry)) {
                 hit.add(it);
             }
         }
@@ -148,6 +161,9 @@ public final class ImpactAnalyzer {
             sb.append("偏多线索 ").append(positives.size()).append(" 条，例如：")
                     .append(positives.get(0).title).append("\n");
         }
+        // 板块级只给总体概览：细分赛道条数与情绪分布，不展开各自的完整分析（点细分才看详情）
+        if (parentMode) appendTrackOverview(sb, industry, subs, hit);
+
         sb.append("\n说明：以上由本地关键词规则统计生成，不含大模型推理，仅做信息聚合与方向性提示，不构成投资建议。");
 
         r.text = sb.toString();
@@ -168,6 +184,46 @@ public final class ImpactAnalyzer {
             return "偏多信号增多。政策支持与需求修复同时出现，赛道处于边际改善阶段，但仍需确认盈利端是否跟上。";
         }
         return "利好相对集中。政策与需求共振，短期景气度上行概率较高，注意交易拥挤与预期透支风险。";
+    }
+
+    /** 板块汇总里的细分赛道分布：只给条数与平均情绪，详情要点上方细分赛道 */
+    private static void appendTrackOverview(StringBuilder sb, String parent,
+                                            List<String> subs, List<NewsItem> hit) {
+        final java.util.Map<String, Integer> cnt = new java.util.HashMap<>();
+        final java.util.Map<String, Double> sen = new java.util.HashMap<>();
+        for (String s : subs) {
+            cnt.put(s, 0);
+            sen.put(s, 0.0);
+        }
+        for (NewsItem it : hit) {
+            for (String s : it.industries) {
+                if (!cnt.containsKey(s)) continue;
+                cnt.put(s, cnt.get(s) + 1);
+                sen.put(s, sen.get(s) + it.sentiment);
+            }
+        }
+        List<String> order = new ArrayList<>(subs);
+        java.util.Collections.sort(order, new java.util.Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                int d = cnt.get(b) - cnt.get(a);
+                return d != 0 ? d : a.compareTo(b);
+            }
+        });
+        sb.append("\n\n【五、").append(parent).append(" · 细分赛道分布（总体概览）】\n");
+        int shown = 0;
+        for (String s : order) {
+            int n = cnt.get(s);
+            if (n > 0) {
+                double avg = sen.get(s) / n;
+                sb.append("· ").append(s).append("：").append(n).append(" 条 · 情绪 ")
+                        .append(String.format(Locale.US, "%+.2f", avg)).append("\n");
+                shown++;
+            }
+            if (shown >= 10) break;
+        }
+        if (shown == 0) sb.append("窗口内没有细分赛道命中，板块整体信号较弱。\n");
+        sb.append("共 ").append(subs.size()).append(" 个细分赛道；点上方细分赛道，才展开该赛道的完整影响分析。\n");
     }
 
     private static List<NewsItem> top(List<NewsItem> src, int n) {

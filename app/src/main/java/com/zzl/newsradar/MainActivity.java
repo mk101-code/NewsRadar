@@ -36,7 +36,9 @@ public class MainActivity extends Activity {
     private final List<NewsItem> all = new ArrayList<>();
     private final List<NewsItem> shown = new ArrayList<>();
     private final List<TextView> catTabs = new ArrayList<>();
-    private final List<TextView> indChips = new ArrayList<>();
+    private final List<TextView> parentChips = new ArrayList<>();   // 资讯页：总体板块
+    private final List<TextView> subChips = new ArrayList<>();      // 资讯页：细分赛道（点板块后才出现）
+    private final List<TextView> anaParentChips = new ArrayList<>();
     private final List<TextView> anaChips = new ArrayList<>();
 
     private ListView list;
@@ -45,12 +47,15 @@ public class MainActivity extends Activity {
     private TextView tvAnaTitle, tvAnaBody;
     private FrameLayout content;
     private View pageFeed, pageAnalysis;
-    private LinearLayout industryRow, anaRow, filterBox;
+    private LinearLayout parentRow, subRow, anaParentRow, anaRow, filterBox;
+    private View subScroll, anaSubScroll;
 
     /** 页签：国内 / 美国 / 全球。全球 = 不过滤（值为 -1），全部新闻都显示 */
     private int catFilter = -1;
-    private String industryFilter = "";
-    private String analysisIndustry = "半导体设备";
+    private String parentFilter = "";          // 资讯页选中的总体板块，空 = 全部板块（总体情况优先）
+    private String industryFilter = "";        // 细分赛道，只有点了板块之后才可能非空
+    private String anaParent = "";             // 赛道分析页选中的总体板块
+    private String analysisIndustry = "";      // 空 = 看总体/板块汇总，不默认钻进某个细分赛道
     private int windowDays = 30;
     private boolean onlyPolicy = false;
     private boolean onlyPredict = false;
@@ -210,21 +215,32 @@ public class MainActivity extends Activity {
         tabScroll.addView(tabRow);
         filterBox.addView(tabScroll);
 
-        // 赛道筛选
-        industryRow = new LinearLayout(this);
-        industryRow.setOrientation(LinearLayout.HORIZONTAL);
-        industryRow.setPadding(d(16), 0, d(16), d(6));
-        TextView indLabel = Ui.tv(this, "赛道", 10.5f, Ui.DIM, false);
-        indLabel.setPadding(0, d(6), d(8), 0);
-        industryRow.addView(indLabel);
-        addIndustryChip(industryRow, indChips, "全部赛道", true);
-        for (String ind : Classifier.industryList()) {
-            addIndustryChip(industryRow, indChips, ind, false);
-        }
-        HorizontalScrollView indScroll = new HorizontalScrollView(this);
-        indScroll.setHorizontalScrollBarEnabled(false);
-        indScroll.addView(industryRow);
-        filterBox.addView(indScroll);
+        // 板块 / 赛道两级：先给总体板块，点板块才展开该板块的细分赛道
+        parentRow = new LinearLayout(this);
+        parentRow.setOrientation(LinearLayout.HORIZONTAL);
+        parentRow.setPadding(d(16), 0, d(16), d(6));
+        HorizontalScrollView parentScroll = new HorizontalScrollView(this);
+        parentScroll.setHorizontalScrollBarEnabled(false);
+        parentScroll.addView(parentRow);
+        filterBox.addView(parentScroll);
+
+        subRow = new LinearLayout(this);
+        subRow.setOrientation(LinearLayout.HORIZONTAL);
+        subRow.setPadding(d(16), 0, d(16), d(6));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(subRow);
+        subScroll = hs;
+        subScroll.setVisibility(View.GONE);
+        filterBox.addView(subScroll);
+
+        fillChips(parentRow, parentChips, Sector.parents(), "板块", parentFilter, name -> {
+            parentFilter = name;
+            industryFilter = "";
+            rebuildSubChips();
+            applyFilters();
+        });
+        rebuildSubChips();
 
         // 条件开关
         LinearLayout condRow = new LinearLayout(this);
@@ -334,20 +350,34 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(d(16), d(4), d(16), d(24));
 
-        TextView hint = Ui.tv(this, "选一个赛道,看政策·外部压力·机构预期怎么叠加\n仅基于最近联网获取、窗口内的真实新闻统计", 11f, Ui.DIM, false);
+        TextView hint = Ui.tv(this, "默认给全部板块的总体情况；点总体板块看板块汇总，再点细分赛道看详情\n基于最近联网获取、窗口内的真实新闻统计", 11f, Ui.DIM, false);
         hint.setLineSpacing(d(3), 1f);
         hint.setPadding(0, 0, 0, d(8));
         box.addView(hint);
 
+        anaParentRow = new LinearLayout(this);
+        anaParentRow.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView phs = new HorizontalScrollView(this);
+        phs.setHorizontalScrollBarEnabled(false);
+        phs.addView(anaParentRow);
+        box.addView(phs);
+
         anaRow = new LinearLayout(this);
         anaRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (String ind : Classifier.industryList()) {
-            addAnaChip(ind);
-        }
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.addView(anaRow);
-        box.addView(hs);
+        anaSubScroll = hs;
+        anaSubScroll.setVisibility(View.GONE);
+        box.addView(anaSubScroll);
+
+        fillChips(anaParentRow, anaParentChips, Sector.parents(), "板块", anaParent, name -> {
+            anaParent = name;
+            analysisIndustry = "";
+            rebuildAnaSubChips();
+            renderAnalysis();
+        });
+        rebuildAnaSubChips();
 
         tvAnaTitle = Ui.tv(this, "", 18f, Ui.TEXT, true);
         tvAnaTitle.setPadding(0, d(16), 0, d(6));
@@ -374,47 +404,78 @@ public class MainActivity extends Activity {
         return sc;
     }
 
-    private void addIndustryChip(final LinearLayout row, final List<TextView> store, final String name, boolean selected) {
-        final TextView t = Ui.chip(this, name, selected ? Ui.ACCENT : Ui.SUB,
-                selected ? 0xFF17243B : Ui.CARD, 12f);
-        t.setPadding(d(11), d(6), d(11), d(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = d(8);
-        t.setLayoutParams(lp);
-        t.setTag(name);
-        t.setOnClickListener(v -> {
-            industryFilter = name.equals("全部赛道") ? "" : name;
-            for (TextView c : store) {
-                boolean on = c.getTag().equals(name);
-                c.setTextColor(on ? Ui.ACCENT : Ui.SUB);
-                c.setBackground(Ui.round(on ? 0xFF17243B : Ui.CARD, 12f, this));
-            }
-            applyFilters();
-        });
-        store.add(t);
-        row.addView(t);
+    private interface ChipClick {
+        void onPick(String name);   // "" 表示「全部」
     }
 
-    private void addAnaChip(final String name) {
-        final TextView t = Ui.chip(this, name, name.equals(analysisIndustry) ? Ui.ACCENT : Ui.SUB,
-                name.equals(analysisIndustry) ? 0xFF17243B : Ui.CARD, 12f);
-        t.setPadding(d(11), d(6), d(11), d(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = d(8);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> {
+    /** 一行 chips：第一项固定「全部」，其余为传入名称；选中态本地切换，不联网 */
+    private void fillChips(LinearLayout row, List<TextView> store, List<String> names,
+                           String label, String selected, ChipClick cb) {
+        row.removeAllViews();
+        store.clear();
+        if (label != null && !label.isEmpty()) {
+            TextView lb = Ui.tv(this, label, 10.5f, Ui.DIM, false);
+            lb.setPadding(0, d(6), d(8), 0);
+            row.addView(lb);
+        }
+        List<String> items = new ArrayList<>();
+        items.add("全部");
+        items.addAll(names);
+        for (String name : items) {
+            final String n = name;
+            boolean on = name.equals("全部") ? selected.isEmpty() : name.equals(selected);
+            final TextView t = Ui.chip(this, name, on ? Ui.ACCENT : Ui.SUB,
+                    on ? 0xFF17243B : Ui.CARD, 12f);
+            t.setPadding(d(11), d(6), d(11), d(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = d(8);
+            t.setLayoutParams(lp);
+            t.setTag(name);
+            t.setOnClickListener(v -> {
+                for (TextView c : store) {
+                    boolean s = c.getTag().equals(n);
+                    c.setTextColor(s ? Ui.ACCENT : Ui.SUB);
+                    c.setBackground(Ui.round(s ? 0xFF17243B : Ui.CARD, 12f, this));
+                }
+                cb.onPick(name.equals("全部") ? "" : name);
+            });
+            store.add(t);
+            row.addView(t);
+        }
+    }
+
+    /** 只有点了总体板块，才显示这个板块下的细分赛道；没点就只给总体情况 */
+    private void rebuildSubChips() {
+        if (subRow == null) return;
+        if (parentFilter.isEmpty()) {
+            subScroll.setVisibility(View.GONE);
+            return;
+        }
+        subScroll.setVisibility(View.VISIBLE);
+        fillChips(subRow, subChips, Sector.tracksOfParent(parentFilter), "细分", "", name -> {
+            industryFilter = name;
+            applyFilters();
+        });
+    }
+
+    private void rebuildAnaSubChips() {
+        if (anaRow == null) return;
+        if (anaParent.isEmpty()) {
+            anaSubScroll.setVisibility(View.GONE);
+            return;
+        }
+        anaSubScroll.setVisibility(View.VISIBLE);
+        fillChips(anaRow, anaChips, Sector.tracksOfParent(anaParent), "细分", "", name -> {
             analysisIndustry = name;
-            for (TextView c : anaChips) {
-                boolean on = c.getText().toString().equals(name);
-                c.setTextColor(on ? Ui.ACCENT : Ui.SUB);
-                c.setBackground(Ui.round(on ? 0xFF17243B : Ui.CARD, 12f, this));
-            }
             renderAnalysis();
         });
-        anaChips.add(t);
-        anaRow.addView(t);
+    }
+
+    /** 一条新闻是否属于某个总体板块（它的细分赛道标签里有一个归属该板块即可） */
+    private static boolean belongsToParent(List<String> inds, String parent) {
+        for (String s : inds) if (parent.equals(Sector.parentOf(s))) return true;
+        return false;
     }
 
     private void styleToggle(TextView t, boolean on) {
@@ -526,6 +587,7 @@ public class MainActivity extends Activity {
             // 只展示有可信发布时间、非未来、且在所选窗口内的新闻
             if (it.time <= 0L || it.time < cutoff || it.time > now + 30 * 60 * 1000L) continue;
             if (catFilter != -1 && it.cat != catFilter) continue;  // 全球(-1)不过滤
+            if (!parentFilter.isEmpty() && !belongsToParent(it.industries, parentFilter)) continue;
             if (!industryFilter.isEmpty() && !it.industries.contains(industryFilter)) continue;
             if (onlyPolicy && !it.policy) continue;
             if (onlyPredict && !it.prediction) continue;
@@ -577,8 +639,11 @@ public class MainActivity extends Activity {
 
     private void renderAnalysis() {
         if (tvAnaBody == null) return;
-        ImpactAnalyzer.Result r = ImpactAnalyzer.analyze(analysisIndustry, all, windowDays);
-        tvAnaTitle.setText(analysisIndustry + " · 近 " + windowDays + " 天影响分析");
+        // 优先总体：没选细分赛道时看「全部板块」或「某个板块」的汇总，点细分才看细分详情
+        String target = !analysisIndustry.isEmpty() ? analysisIndustry : anaParent;
+        String label = target.isEmpty() ? "全部板块（总体）" : target;
+        ImpactAnalyzer.Result r = ImpactAnalyzer.analyze(target, all, windowDays);
+        tvAnaTitle.setText(label + " · 近 " + windowDays + " 天影响分析");
         tvAnaBody.setText(r.text);
     }
 
