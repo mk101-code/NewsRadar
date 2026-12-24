@@ -482,11 +482,14 @@ public class BoardActivity extends Activity {
                         stat.setText(ks.size() + " 根日K · " + f.date + " ~ " + l.date
                                 + " · 区间 " + sign(chg) + "% · 现价 " + String.format(Locale.US, "%.2f", l.close));
                         StringBuilder sb = new StringBuilder();
-                        sb.append("开 ").append(String.format(Locale.US, "%.2f", f.open))
+                        // 开/高/低/收必须同属最新一根日K，不能混用区间首日的开盘价
+                        sb.append("最新日K ").append(l.date).append(" · 开 ")
+                                .append(String.format(Locale.US, "%.2f", l.open))
                                 .append(" · 高 ").append(String.format(Locale.US, "%.2f", l.high))
                                 .append(" · 低 ").append(String.format(Locale.US, "%.2f", l.low))
                                 .append(" · 收 ").append(String.format(Locale.US, "%.2f", l.close))
-                                .append(" · 当日 ").append(sign(l.close / l.open * 100 - 100)).append("%\n");
+                                .append(" · 当日 ")
+                                .append(sign(l.open > 0 ? (l.close / l.open - 1) * 100 : 0)).append("%\n");
                         double ma5 = 0, ma10 = 0;
                         int n5 = Math.min(5, ks.size()), n10 = Math.min(10, ks.size());
                         for (int i = ks.size() - n5; i < ks.size(); i++) ma5 += ks.get(i).close;
