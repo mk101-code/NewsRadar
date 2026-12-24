@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.6";
-    private static final int BUILD = 17;
+    private static final String VERSION = "2.7";
+    private static final int BUILD = 18;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,12 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.6  build " + BUILD));
+        s4.addView(logTitle("v2.7  build " + BUILD));
+        s4.addView(logBody("· 资讯页新增第 4 个页签「科技前沿」：接入 InfoQ、量子位、36氪、Solidot、开源中国、钛媒体 6 个实测当天更新、带发布时间与原文链接的科技/AI 垂直源，新闻源 18 → 24 个\n"
+                + "· 该分组与国内/美国/全球互斥，只作浏览；明确不进入消息面信号（NewsSignal）、赛道影响分析（ImpactAnalyzer）与选股打分，避免把 JEPA 真机演示这类纯研究进展当成 A 股可交易利好\n"
+                + "· 修正 InfoQ 把北京时间误标成 GMT 的 pubDate（解析前归一为 +0800），否则整源会被判成「未来时间」丢弃；并支持 36氪 www.feed 的 \"yyyy-MM-dd HH:mm:ss +0800\" 时间格式\n"
+                + "· 已实测排除：36氪 不带 www 的 /feed 与快讯、机器之心、品玩（返回 HTML）、极客公园（403）、虎嗅（WAF/3MB 截断）、雷锋网（772KB 过重）"));
+        s4.addView(logTitle("v2.6  build 17"));
         s4.addView(logBody("· 按同花顺 / 申万主流口径把细分赛道从 46 个扩到 87 个，12 个总体板块全都有细分；资源板块新增动力煤、焦煤与焦炭、煤化工、火电、水电核电、铜铝、黄金、稀土磁材、锂钴镍等细分\n"
                 + "· 资讯流与赛道分析改成两级：默认给全部板块的总体情况，点总体板块才展开该板块细分赛道；板块汇总只给细分赛道条数分布，点细分才看完整影响分析\n"
                 + "· 资讯筛选支持按总体板块过滤；选股页两级赛道栏共用同一套词典，行业映射与代表股代码同步更新，关键词落位加缓存避免刷新变慢\n"

@@ -92,6 +92,8 @@ public final class NewsSignal {
         double totalSum = 0, totalWeight = 0;
 
         for (NewsItem it : items) {
+            // 科技前沿分组只用于浏览：纯研究/极客内容不进入消息面信号，不参与选股打分
+            if (it.tech) continue;
             if (it.time <= 0 || it.time < cutoff || it.time > maxTime) continue;
             double ageDays = (now - it.time) / 86400000.0;
             double decay = Math.pow(0.5, ageDays / 2.0);    // 半衰期 2 天

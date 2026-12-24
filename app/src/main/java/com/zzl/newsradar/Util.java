@@ -26,6 +26,7 @@ public final class Util {
             "EEE, dd MMM yyyy HH:mm:ss Z",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd HH:mm:ss Z",
             "yyyy-MM-dd HH:mm:ss",
             "yyyy/MM/dd HH:mm:ss",
             "yyyy-MM-dd HH:mm",
@@ -63,7 +64,8 @@ public final class Util {
 
     public static long parseDate(String raw) {
         if (raw == null) return 0L;
-        String s = raw.trim();
+        // 个别源（36氪 www.feed）写成 "yyyy-MM-dd HH:mm:ss  +0800"，先把多余空格规整掉
+        String s = raw.trim().replaceAll("\\s+", " ");
         if (s.isEmpty()) return 0L;
         for (String p : PATTERNS) {
             try {

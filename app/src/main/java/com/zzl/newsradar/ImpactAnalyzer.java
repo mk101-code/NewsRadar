@@ -29,6 +29,7 @@ public final class ImpactAnalyzer {
         java.util.Set<String> subSet = new java.util.HashSet<>(subs);
         List<NewsItem> hit = new ArrayList<>();
         for (NewsItem it : items) {
+            if (it.tech) continue;   // 科技前沿分组不参与板块/赛道影响分析
             if (it.time > 0 && it.time < cutoff) continue;
             if (industry == null || industry.isEmpty()) {
                 hit.add(it);

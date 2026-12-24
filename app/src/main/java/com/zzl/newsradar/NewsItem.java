@@ -19,6 +19,8 @@ public class NewsItem {
     public long time = 0L;
 
     public int cat = CAT_OTHER;
+    /** 科技前沿分组标记：只在资讯页第 4 个页签展示，不参与消息面信号与选股打分 */
+    public boolean tech = false;
     public List<String> industries = new ArrayList<>();
     public int authority = 2;
     public boolean policy = false;

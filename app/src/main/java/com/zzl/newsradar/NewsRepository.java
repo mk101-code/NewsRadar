@@ -37,22 +37,48 @@ public final class NewsRepository {
             "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122 Mobile Safari/537.36";
 
     public static final class Feed {
+        /** FLAG_TECH：只进「科技前沿」分组，不参与消息面信号与选股打分；
+         *  FLAG_GMT_FIX：源把北京时间误标成 GMT，解析前把 pubDate 后缀改回 +0800 */
+        public static final int FLAG_TECH = 1;
+        public static final int FLAG_GMT_FIX = 2;
+
         public final String name;
         public final String baseUrl;
         public final int type;   // 1 = RSS, 2 = 新浪 JSON
         public final int pages;  // 新浪接口分页数，RSS 固定 1
+        public final int flags;
 
         Feed(String name, String baseUrl, int type, int pages) {
+            this(name, baseUrl, type, pages, 0);
+        }
+
+        Feed(String name, String baseUrl, int type, int pages, int flags) {
             this.name = name;
             this.baseUrl = baseUrl;
             this.type = type;
             this.pages = pages;
+            this.flags = flags;
+        }
+
+        public boolean tech() {
+            return (flags & FLAG_TECH) != 0;
+        }
+
+        public boolean gmtFix() {
+            return (flags & FLAG_GMT_FIX) != 0;
         }
 
         String url(int page) {
             if (pages <= 1 || page <= 1) return baseUrl;
             return baseUrl + "&page=" + page;
         }
+    }
+
+    /** 按来源名判断是否为科技前沿源；缓存里的旧条目也能据此重新归类 */
+    public static boolean isTechSource(String source) {
+        if (source == null) return false;
+        for (Feed f : FEEDS) if (f.tech() && f.name.equals(source)) return true;
+        return false;
     }
 
     /**
@@ -81,7 +107,21 @@ public final class NewsRepository {
             new Feed("华尔街见闻", "https://dedicated.wallstreetcn.com/rss.xml", 1, 1),
             new Feed("界面新闻", "https://a.jiemian.com/index.php?m=article&a=rss", 1, 1),
             new Feed("IT之家", "https://www.ithome.com/rss/", 1, 1),
-            new Feed("少数派", "https://sspai.com/feed", 1, 1)
+            new Feed("少数派", "https://sspai.com/feed", 1, 1),
+            // 科技前沿分组：2026-12-24 逐个实测可用（当天更新、带 pubDate 与原文链接、体积合理）。
+            // 这一组只用于浏览，明确不进入 NewsSignal / ImpactAnalyzer / 选股打分，避免把
+            // 纯研究进展（如 JEPA 真机演示）当成 A 股可交易的利好信号。
+            // 剔除：36氪 不带 www 的 /feed 与快讯（返回 HTML）、机器之心与品玩（HTML）、
+            // 极客公园（403）、虎嗅（WAF 拦截 / 单次 3MB 截断）、雷锋网（772KB，单条描述过长）。
+            // 36氪正确的 RSS 在 www.36kr.com/feed，pubDate 为 "yyyy-MM-dd HH:mm:ss  +0800"，
+            // 已由 Util.parseDate 规整空格后支持。
+            new Feed("科技前沿·InfoQ", "https://www.infoq.cn/feed", 1, 1,
+                    Feed.FLAG_TECH | Feed.FLAG_GMT_FIX),
+            new Feed("科技前沿·量子位", "https://www.qbitai.com/feed", 1, 1, Feed.FLAG_TECH),
+            new Feed("科技前沿·36氪", "https://www.36kr.com/feed", 1, 1, Feed.FLAG_TECH),
+            new Feed("科技前沿·Solidot", "https://www.solidot.org/index.rss", 1, 1, Feed.FLAG_TECH),
+            new Feed("科技前沿·开源中国", "https://www.oschina.net/news/rss", 1, 1, Feed.FLAG_TECH),
+            new Feed("科技前沿·钛媒体", "https://www.tmtpost.com/feed", 1, 1, Feed.FLAG_TECH)
     };
 
     public static final class Result {
@@ -106,7 +146,7 @@ public final class NewsRepository {
         final List<List<NewsItem>> bucket = new ArrayList<>();
         for (int i = 0; i < FEEDS.length; i++) bucket.add(null);
 
-        // 18 个源并发 6 路：比 4 路更快拉完，单源失败不影响其它源
+        // 24 个源并发 6 路：比 4 路更快拉完，单源失败不影响其它源
         ExecutorService pool = Executors.newFixedThreadPool(6);
         final CountDownLatch latch = new CountDownLatch(FEEDS.length);
         for (int i = 0; i < FEEDS.length; i++) {
@@ -186,6 +226,8 @@ public final class NewsRepository {
         List<NewsItem> keep = new ArrayList<>();
         for (NewsItem it : merged) {
             if (it.time > minTime && it.time <= maxTime) {
+                // 去重后按最终保留的来源重新判定分组，避免同标题被转载源覆盖时标记错乱
+                it.tech = isTechSource(it.source);
                 Classifier.classify(it);
                 keep.add(it);
             }
@@ -227,6 +269,7 @@ public final class NewsRepository {
                 it.source = o.optString("s", "");
                 it.summary = o.optString("m", "");
                 it.time = o.optLong("d", 0L);
+                it.tech = o.optInt("x", 0) == 1 || isTechSource(it.source);
                 if (it.title.length() >= 6) out.add(it);
             }
         } catch (Exception ignore) {
@@ -244,6 +287,7 @@ public final class NewsRepository {
                 o.put("s", it.source);
                 o.put("m", it.summary);
                 o.put("d", it.time);
+                if (it.tech) o.put("x", 1);
                 arr.put(o);
             }
             Util.atomicWrite(new File(ctx.getFilesDir(), CACHE_FILE),
@@ -282,13 +326,22 @@ public final class NewsRepository {
             try {
                 Raw raw = httpGetRaw(feed.url(page));
                 if (raw == null || raw.data.length == 0) continue;
+                List<NewsItem> batch;
                 if (feed.type == 2) {
-                    out.addAll(SinaParser.parse(raw.text, feed.name));
+                    batch = SinaParser.parse(raw.text, feed.name);
                 } else {
+                    byte[] data = raw.data;
+                    if (feed.gmtFix()) {
+                        // InfoQ 把北京时间误标成 GMT，直接解析会整体偏移 8 小时落到「未来」而被丢弃
+                        data = raw.text.replace("GMT</pubDate>", "+0800</pubDate>")
+                                .getBytes(Charset.forName(raw.charset));
+                    }
                     // 把原始字节和探测到的编码一起交给 XML 解析器，避免 GBK 源乱码
-                    out.addAll(RssParser.parse(new java.io.ByteArrayInputStream(raw.data),
-                            feed.name, raw.charset));
+                    batch = RssParser.parse(new java.io.ByteArrayInputStream(data),
+                            feed.name, raw.charset);
                 }
+                for (NewsItem it : batch) it.tech = feed.tech();
+                out.addAll(batch);
             } catch (Exception ignore) {
             }
         }

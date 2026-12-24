@@ -43,15 +43,17 @@ public class MainActivity extends Activity {
 
     private ListView list;
     private NewsAdapter adapter;
-    private TextView tvStatus, tvEmpty, tvRefresh, navFeed, navAna, navStock, navBoard, winChip;
+    private TextView tvStatus, tvEmpty, tvRefresh, navFeed, navAna, navStock, navBoard, winChip, techHint;
     private TextView tvAnaTitle, tvAnaBody;
     private FrameLayout content;
     private View pageFeed, pageAnalysis;
-    private LinearLayout parentRow, subRow, anaParentRow, anaRow, filterBox;
+    private LinearLayout parentRow, subRow, anaParentRow, anaRow, filterBox, condRow;
     private View subScroll, anaSubScroll;
+    private HorizontalScrollView parentScroll;
 
-    /** 页签：国内 / 美国 / 全球。全球 = 不过滤（值为 -1），全部新闻都显示 */
+    /** 页签：国内 / 美国 / 全球 / 科技前沿。全球 = 不过滤（值为 -1），常规新闻全都显示 */
     private int catFilter = -1;
+    private boolean techFilter = false;   // 第 4 个页签：只看科技前沿分组，且与常规三个页签互斥
     private String parentFilter = "";          // 资讯页选中的总体板块，空 = 全部板块（总体情况优先）
     private String industryFilter = "";        // 细分赛道，只有点了板块之后才可能非空
     private String anaParent = "";             // 赛道分析页选中的总体板块
@@ -197,7 +199,7 @@ public class MainActivity extends Activity {
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setPadding(d(16), 0, d(8), d(8));
-        String[] names = {"国内", "美国", "全球"};
+        String[] names = {"国内", "美国", "全球", "科技前沿"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             TextView t = Ui.tv(this, names[i], 13f, Ui.SUB, false);
@@ -215,11 +217,18 @@ public class MainActivity extends Activity {
         tabScroll.addView(tabRow);
         filterBox.addView(tabScroll);
 
+        techHint = Ui.tv(this, "科技前沿：AI / 物理世界 / 开源与极客资讯，仅作浏览，"
+                + "不参与消息面信号、赛道分析与选股打分", 10.5f, Ui.DIM, false);
+        techHint.setPadding(d(16), 0, d(16), d(6));
+        techHint.setLineSpacing(d(3), 1f);
+        techHint.setVisibility(View.GONE);
+        filterBox.addView(techHint);
+
         // 板块 / 赛道两级：先给总体板块，点板块才展开该板块的细分赛道
         parentRow = new LinearLayout(this);
         parentRow.setOrientation(LinearLayout.HORIZONTAL);
         parentRow.setPadding(d(16), 0, d(16), d(6));
-        HorizontalScrollView parentScroll = new HorizontalScrollView(this);
+        parentScroll = new HorizontalScrollView(this);
         parentScroll.setHorizontalScrollBarEnabled(false);
         parentScroll.addView(parentRow);
         filterBox.addView(parentScroll);
@@ -243,7 +252,7 @@ public class MainActivity extends Activity {
         rebuildSubChips();
 
         // 条件开关
-        LinearLayout condRow = new LinearLayout(this);
+        condRow = new LinearLayout(this);
         condRow.setOrientation(LinearLayout.HORIZONTAL);
         condRow.setPadding(d(16), 0, d(16), d(8));
         TextView win = Ui.chip(this, "近 " + windowDays + " 天", 0xFFB9C6DA, Ui.CARD, 10f);
@@ -484,13 +493,24 @@ public class MainActivity extends Activity {
     }
 
     private void setCatFilter(int idx) {
-        catFilter = idx == 0 ? NewsItem.CAT_CHINA : (idx == 1 ? NewsItem.CAT_US : -1);
+        techFilter = idx == 3;
+        catFilter = techFilter ? -1 : (idx == 0 ? NewsItem.CAT_CHINA : (idx == 1 ? NewsItem.CAT_US : -1));
         for (int i = 0; i < catTabs.size(); i++) {
             TextView t = catTabs.get(i);
             boolean on = i == idx;
             t.setTextColor(on ? Ui.TEXT : Ui.SUB);
             t.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
             t.setBackground(on ? Ui.round(Ui.CARD_HL, 12f, this) : null);
+        }
+        // 科技前沿只做浏览：板块/赛道/条件开关在这一页签下不适用，隐藏避免误以为能筛
+        int vis = techFilter ? View.GONE : View.VISIBLE;
+        if (parentScroll != null) parentScroll.setVisibility(vis);
+        if (condRow != null) condRow.setVisibility(vis);
+        if (techHint != null) techHint.setVisibility(techFilter ? View.VISIBLE : View.GONE);
+        if (techFilter) {
+            if (subScroll != null) subScroll.setVisibility(View.GONE);
+        } else {
+            rebuildSubChips();
         }
         applyFilters();
     }
@@ -586,6 +606,12 @@ public class MainActivity extends Activity {
         for (NewsItem it : all) {
             // 只展示有可信发布时间、非未来、且在所选窗口内的新闻
             if (it.time <= 0L || it.time < cutoff || it.time > now + 30 * 60 * 1000L) continue;
+            if (techFilter) {
+                // 第 4 个页签：只看科技前沿分组，板块/赛道/政策等筛选不适用
+                if (it.tech) shown.add(it);
+                continue;
+            }
+            if (it.tech) continue;   // 常规三个页签不混入科技前沿分组
             if (catFilter != -1 && it.cat != catFilter) continue;  // 全球(-1)不过滤
             if (!parentFilter.isEmpty() && !belongsToParent(it.industries, parentFilter)) continue;
             if (!industryFilter.isEmpty() && !it.industries.contains(industryFilter)) continue;
