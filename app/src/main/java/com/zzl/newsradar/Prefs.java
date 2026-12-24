@@ -61,7 +61,7 @@ public final class Prefs {
     // ---------- 应用更新（GitHub Releases）
 
     public static String updateRepo(Context c) {
-        return sp(c).getString(K_REPO, "");
+        return sp(c).getString(K_REPO, "mk101-code/NewsRadar");
     }
 
     public static void setUpdateRepo(Context c, String repo) {

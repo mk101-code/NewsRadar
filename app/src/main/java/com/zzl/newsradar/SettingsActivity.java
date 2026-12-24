@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.3";
-    private static final int BUILD = 14;
+    private static final String VERSION = "2.4";
+    private static final int BUILD = 15;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,11 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.3  build " + BUILD));
+        s4.addView(logTitle("v2.4  build " + BUILD));
+        s4.addView(logBody("· 首个 GitHub 发布版：仓库 mk101-code/NewsRadar 已公开，版本号提到 2.4 用于验证应用内更新链路\n"
+                + "· 打开 App 约每 12 小时自动读 GitHub 最新 Release（带 APK 附件），版本更高即弹窗；下载后校验包名、签名证书与版本号再交系统安装器\n"
+                + "· 设置页「应用更新」已预填 mk101-code/NewsRadar，可直接点「检查更新」"));
+        s4.addView(logTitle("v2.3  build 14"));
         s4.addView(logBody("· 新增应用内检查更新：设置页填 GitHub「用户名/仓库名」后点「检查更新」，读取最新 Release 的 APK 附件，"
                 + "比较版本号，有新版就弹窗提示；每次打开 App 最多约每 12 小时静默检查一次（只提示，不打扰）\n"
                 + "· 下载走直连 GitHub 优先，失败自动依次切 3 条公开镜像；下载完成先校验包名、签名证书与版本号"
