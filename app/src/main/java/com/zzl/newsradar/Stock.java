@@ -50,6 +50,20 @@ public class Stock {
     /** 准实时异动捕捉描述（新晋拉升/加速/资金加速/跳水） */
     public String pulseText = "";
 
+    /** 备用源下由真实接口补齐的资金流（新浪个股资金流 / 东财个股资金流） */
+    public boolean fundOk = false;
+    /** 由真实日 K 聚合出的中长线指标 */
+    public boolean kOk = false;
+    public double wChg;          // 近 4 周涨幅 %
+    public double mChg;          // 近 3 月涨幅 %
+    public int wUpWeeks;         // 连续周线收阳数
+    public int mUpMonths;        // 连续月线收阳数
+    public double mDrawdown;     // 距近 12 月高点回撤 %（负数）
+    public double kMa20;         // 日线 20 日均线
+    public double kMa60;         // 日线 60 日均线
+    public double kVol5;         // 近 5 日均量 / 近 20 日均量
+    public String longLine = ""; // 周K/月K 依据文字
+
     public String secid() {
         return market == 1 ? "1." + code : "0." + code;
     }

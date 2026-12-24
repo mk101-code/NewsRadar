@@ -56,6 +56,9 @@ public class StockActivity extends Activity {
     private final List<TextView> ruleChips = new ArrayList<>();
     private final List<TextView> sizeChips = new ArrayList<>();
     private final List<TextView> trackChips = new ArrayList<>();
+    private final List<TextView> parentChips = new ArrayList<>();
+    private final List<TextView> sortChips = new ArrayList<>();
+    private final List<TextView> keyChips = new ArrayList<>();
     private final Set<String> enriched = new HashSet<>();
     private final List<String> trackNames = new ArrayList<>();
 
@@ -64,16 +67,19 @@ public class StockActivity extends Activity {
     private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvReview, tvResult, tvNews;
     private TextView navSel, navTest, navRev;
     private View pageList, pageTest, pageReview;
-    private LinearLayout trackBoxRef;
+    private LinearLayout trackBoxRef, parentBoxRef;
     private View newsRow;
     private NewsSignal.Signal signal = new NewsSignal.Signal();
     private FactorLab.Report report = new FactorLab.Report();
     private String trackFilter = "";
+    private String parentFilter = "";
 
     private int strategyIdx = 0;
     private int cycleIdx = 0;
     private int ruleIdx = 0;
     private int sampleSize = 40;
+    private int sortIdx = 0;      // 0 默认 / 1 正序 / 2 倒序
+    private int sortKey = 0;      // 0 现价 / 1 今日涨幅
     private int page = PAGE_LIST;
     private boolean loading = false;
     private boolean auto = false;
@@ -302,6 +308,24 @@ public class StockActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         pageBox.addView(chipRow);
 
+        // 两级赛道：先选大的总体板块，再选该板块下的细分赛道
+        LinearLayout parentRow = new LinearLayout(this);
+        parentRow.setOrientation(LinearLayout.HORIZONTAL);
+        parentRow.setGravity(Gravity.CENTER_VERTICAL);
+        parentRow.setPadding(d(16), 0, d(16), d(6));
+        TextView pl = Ui.tv(this, "板块", 10.5f, Ui.DIM, false);
+        pl.setPadding(0, d(6), d(8), 0);
+        parentRow.addView(pl);
+        final LinearLayout parentBox = new LinearLayout(this);
+        parentBox.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView phs = new HorizontalScrollView(this);
+        phs.setHorizontalScrollBarEnabled(false);
+        phs.addView(parentBox);
+        parentRow.addView(phs, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pageBox.addView(parentRow);
+        parentBoxRef = parentBox;
+
         // 细分赛道筛选：选完仍落到具体 A 股个股
         LinearLayout trackRow = new LinearLayout(this);
         trackRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -345,6 +369,52 @@ public class StockActivity extends Activity {
         }
         pageBox.addView(cycles);
 
+        // 排序：默认（评分降序）/ 正序 / 倒序，维度为现价或今日涨幅
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setOrientation(LinearLayout.HORIZONTAL);
+        sortRow.setGravity(Gravity.CENTER_VERTICAL);
+        sortRow.setPadding(d(16), 0, d(16), d(6));
+        TextView sl2 = Ui.tv(this, "排序", 10.5f, Ui.DIM, false);
+        sl2.setPadding(0, d(6), d(8), 0);
+        sortRow.addView(sl2);
+        String[] sortNames = {"默认", "正序", "倒序"};
+        for (int i = 0; i < sortNames.length; i++) {
+            final int idx = i;
+            TextView c = Ui.chip(this, sortNames[i], i == 0 ? Ui.ACCENT : Ui.SUB,
+                    i == 0 ? 0xFF17243B : Ui.CARD, 10f);
+            c.setPadding(d(9), d(5), d(9), d(5));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = d(5);
+            c.setLayoutParams(lp);
+            c.setOnClickListener(v -> {
+                sortIdx = idx;
+                styleSorts();
+                applyStrategy();
+            });
+            sortChips.add(c);
+            sortRow.addView(c);
+        }
+        String[] keyNames = {"按现价", "按今日涨幅"};
+        for (int i = 0; i < keyNames.length; i++) {
+            final int idx = i;
+            TextView c = Ui.chip(this, keyNames[i], i == 0 ? 0xFF7DE2A8 : Ui.SUB,
+                    i == 0 ? 0xFF14301F : Ui.CARD, 10f);
+            c.setPadding(d(9), d(5), d(9), d(5));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = d(5);
+            c.setLayoutParams(lp);
+            c.setOnClickListener(v -> {
+                sortKey = idx;
+                styleSorts();
+                applyStrategy();
+            });
+            keyChips.add(c);
+            sortRow.addView(c);
+        }
+        pageBox.addView(sortRow);
+
         FrameLayout holder = new FrameLayout(this);
         list = new ListView(this);
         list.setDivider(null);
@@ -373,8 +443,9 @@ public class StockActivity extends Activity {
         pageBox.setOrientation(LinearLayout.VERTICAL);
         pageBox.setPadding(d(16), 0, d(16), d(12));
 
-        TextView intro = Ui.tv(this, "把量价规则放到个股历史上逐日检验，统计信号出现后次日/5日/10日上涨的比例。\n"
-                + "这是「规则」的胜率；「复盘」页才是它自己选出来的票后来怎么样。", 11f, Ui.DIM, false);
+        TextView intro = Ui.tv(this, "一次拉日 K 同时评估四条规则，自动切到当前胜率最高的那条。\n"
+                + "目标胜率 90%：不达标会弹汇报、自动收紧候选，并给出改算法的提示；"
+                + "「复盘」页才是它自己选出来的票后来怎么样。", 11f, Ui.DIM, false);
         intro.setLineSpacing(d(4), 1f);
         intro.setPadding(0, 0, 0, d(10));
         pageBox.addView(intro);
@@ -427,7 +498,7 @@ public class StockActivity extends Activity {
         }
         pageBox.addView(sizeRow);
 
-        TextView run = Ui.tv(this, "开始回测", 14f, 0xFF0B0E14, true);
+        TextView run = Ui.tv(this, "自检并回测", 14f, 0xFF0B0E14, true);
         run.setBackground(Ui.round(Ui.ACCENT, 10f, this));
         run.setGravity(Gravity.CENTER);
         run.setPadding(0, d(11), 0, d(11));
@@ -439,7 +510,8 @@ public class StockActivity extends Activity {
 
         ScrollView sc = new ScrollView(this);
         sc.setVerticalScrollBarEnabled(false);
-        tvResult = Ui.tv(this, "选一条规则，点「开始回测」。\n\n"
+        tvResult = Ui.tv(this, "点「开始回测」做一次自检：一次拉日 K 评全部规则，"
+                + "自动换到最优规则；不达标会弹汇报并开启保守模式。\n\n"
                 + "回测用的是日 K 线量价规则，和「筛选」页的实时评分不是同一套定义，"
                 + "它的胜率不能给实时候选背书。", 12f, 0xFFC3CBD9, false);
         tvResult.setLineSpacing(d(6), 1f);
@@ -584,6 +656,19 @@ public class StockActivity extends Activity {
         }
     }
 
+    private void styleSorts() {
+        for (int i = 0; i < sortChips.size(); i++) {
+            boolean on = i == sortIdx;
+            sortChips.get(i).setTextColor(on ? Ui.ACCENT : Ui.SUB);
+            sortChips.get(i).setBackground(Ui.round(on ? 0xFF17243B : Ui.CARD, 10f, this));
+        }
+        for (int i = 0; i < keyChips.size(); i++) {
+            boolean on = i == sortKey;
+            keyChips.get(i).setTextColor(on ? 0xFF7DE2A8 : Ui.SUB);
+            keyChips.get(i).setBackground(Ui.round(on ? 0xFF14301F : Ui.CARD, 10f, this));
+        }
+    }
+
     private void styleSizes() {
         int[] sizes = {20, 40, 60};
         for (int i = 0; i < sizeChips.size(); i++) {
@@ -595,21 +680,49 @@ public class StockActivity extends Activity {
 
     // --------------------------------------------------- 细分赛道 / 消息面 / 因子检验
 
+    /** 第一级：总体板块（12 个）+ 全部板块 */
+    private void buildParentChips() {
+        if (parentBoxRef == null) return;
+        parentBoxRef.removeAllViews();
+        parentChips.clear();
+        final List<String> names = new ArrayList<>();
+        names.add("全部板块");
+        names.addAll(Sector.parents());
+        for (final String name : names) {
+            boolean on = name.equals("全部板块") ? parentFilter.isEmpty() : name.equals(parentFilter);
+            TextView c = Ui.chip(this, name, on ? Ui.ACCENT : Ui.SUB,
+                    on ? 0xFF17243B : Ui.CARD, 10f);
+            c.setPadding(d(9), d(5), d(9), d(5));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = d(6);
+            c.setLayoutParams(lp);
+            c.setOnClickListener(v -> {
+                parentFilter = name.equals("全部板块") ? "" : name;
+                trackFilter = "";
+                buildParentChips();
+                buildTrackChips();
+                applyStrategy();
+            });
+            parentChips.add(c);
+            parentBoxRef.addView(c);
+        }
+    }
+
+    /** 第二级：当前板块下的细分赛道；未选板块时只给「全部赛道」并提示先选板块 */
     private void buildTrackChips() {
         if (trackBoxRef == null) return;
         trackBoxRef.removeAllViews();
         trackChips.clear();
         trackNames.clear();
         trackNames.add("全部赛道");
-        int n = 0;
-        for (NewsSignal.TrackSignal t : signal.tracks) {
-            if (trackNames.contains(t.name)) continue;
-            trackNames.add(t.name);
-            if (++n >= 8) break;
-        }
-        for (FactorLab.Factor f : report.factors) {
-            if (f.passed && !trackNames.contains(f.name) && trackNames.size() < 14) {
-                trackNames.add(f.name);
+        if (parentFilter.isEmpty()) {
+            TextView hint = Ui.tv(this, "先在上面选总体板块", 10f, Ui.DIM, false);
+            hint.setPadding(d(4), d(5), 0, 0);
+            trackBoxRef.addView(hint);
+        } else {
+            for (Sector.Track t : Sector.tracks()) {
+                if (parentFilter.equals(t.parent)) trackNames.add(t.name);
             }
         }
         boolean exists = trackFilter.isEmpty() || trackNames.contains(trackFilter);
@@ -840,12 +953,44 @@ public class StockActivity extends Activity {
                         signal = NewsSignal.build(getApplicationContext(), 3);
                         if (signal.count < 5) signal = NewsSignal.build(getApplicationContext(), 7);
                         report = FactorLab.load(getApplicationContext());
+                        buildParentChips();
                         buildTrackChips();
                         updateNewsLine();
-                        applyStrategy();
+                        // 备用源缺资金/量比/60日字段，用真实个股资金流 + 日K 补齐后再跑策略
+                        if (StockApi.lastMode == 1) enrichMarketAsync();
+                        else applyStrategy();
                         // 每天首次进入自动检验一次，保证"量化那个"真的参与打分
                         String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
                         if (!day.equals(report.day)) startVerify();
+                        autoSelfCheck();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private boolean enriching = false;
+
+    /** 后台补真实资金流与周/月K 指标，5 分钟内复用缓存，不阻塞界面 */
+    private void enrichMarketAsync() {
+        if (enriching) return;
+        enriching = true;
+        tvStatus.setText("正在补真实资金流与日 K 字段…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                MarketLab.enrich(new ArrayList<>(all), 260, 160, new MarketLab.Progress() {
+                    @Override
+                    public void onProgress(int done, int total) {
+                        ui.post(() -> tvStatus.setText("补齐行情字段 " + done + "/" + total + "…"));
+                    }
+                });
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        enriching = false;
+                        applyStrategy();
                     }
                 });
             }
@@ -853,25 +998,45 @@ public class StockActivity extends Activity {
     }
 
     private void applyStrategy() {
+        List<Stock> pool = all;
+        if (!parentFilter.isEmpty()) {
+            pool = new ArrayList<>();
+            for (Stock s : all) {
+                if (parentFilter.equals(Sector.parentOf(Sector.sectorOf(s)))) pool.add(s);
+            }
+        }
         shown.clear();
-        shown.addAll(StockStrategy.run(all, strategyIdx, signal, report, trackFilter,
+        shown.addAll(StockStrategy.run(pool, strategyIdx, signal, report, trackFilter,
                 pulseOn ? pulseMap : null));
 
-        // 周期偏好微调排序：短线看量能，中线看跌得够不够
-        if (cycleIdx == 0) {
+        if (sortIdx > 0) {
+            // 正序 / 倒序：按现价或今日涨幅，只做本地重排，不重复联网
             Collections.sort(shown, new Comparator<Stock>() {
                 @Override
                 public int compare(Stock a, Stock b) {
-                    return Double.compare(keyB(b), keyB(a));
+                    double x = sortKey == 0 ? a.price : a.chgPct;
+                    double y = sortKey == 0 ? b.price : b.chgPct;
+                    int c = Double.compare(x, y);
+                    return sortIdx == 1 ? c : -c;
                 }
             });
-        } else if (cycleIdx == 2) {
-            Collections.sort(shown, new Comparator<Stock>() {
-                @Override
-                public int compare(Stock a, Stock b) {
-                    return Double.compare(keyC(b), keyC(a));
-                }
-            });
+        } else {
+            // 默认：评分降序，再叠加周期偏好微调
+            if (cycleIdx == 0) {
+                Collections.sort(shown, new Comparator<Stock>() {
+                    @Override
+                    public int compare(Stock a, Stock b) {
+                        return Double.compare(keyB(b), keyB(a));
+                    }
+                });
+            } else if (cycleIdx == 2) {
+                Collections.sort(shown, new Comparator<Stock>() {
+                    @Override
+                    public int compare(Stock a, Stock b) {
+                        return Double.compare(keyC(b), keyC(a));
+                    }
+                });
+            }
         }
 
         if (adapter != null) adapter.notifyDataSetChanged();
@@ -880,10 +1045,16 @@ public class StockActivity extends Activity {
             String tm = lastUpdate > 0 ? " · 拉取 " + fmtTime(lastUpdate) : "";
             String src = StockApi.lastSource.isEmpty() ? "" : "源 " + StockApi.lastSource
                     + (StockApi.lastMode == 1 ? "(基础)" : "") + " · ";
-            String tk = trackFilter.isEmpty() ? "" : "赛道 " + trackFilter + " · ";
-            tvStatus.setText(src + "扫描 " + all.size() + " 只 · 命中 " + shown.size() + " 只 · "
-                    + tk + StockStrategy.NAMES[strategyIdx] + " · "
-                    + TrackStore.CYCLE_NAMES[cycleIdx] + tm);
+            String tk = trackFilter.isEmpty()
+                    ? (parentFilter.isEmpty() ? "" : "板块 " + parentFilter + " · ")
+                    : "赛道 " + trackFilter + " · ";
+            String st = sortIdx == 0 ? "默认排序"
+                    : (sortIdx == 1 ? "正序·" : "倒序·") + (sortKey == 0 ? "现价" : "今日涨幅");
+            String ex = (MarketLab.lastFundOk + MarketLab.lastKOk) > 0
+                    ? " · 补资金" + MarketLab.lastFundOk + "/K" + MarketLab.lastKOk : "";
+            tvStatus.setText(src + "扫描 " + pool.size() + " 只 · 命中 " + shown.size() + " 只 · "
+                    + tk + StockStrategy.NAMES[strategyIdx] + " · " + st
+                    + " · " + TrackStore.CYCLE_NAMES[cycleIdx] + tm + ex);
         }
         updateNewsLine();
         if (!all.isEmpty()) {
@@ -1259,26 +1430,91 @@ public class StockActivity extends Activity {
             return;
         }
         backtesting = true;
-        tvResult.setText("正在回测：抽取 " + sampleSize + " 只股票，逐只拉取日 K 线…");
-        final int rule = ruleIdx;
+        tvResult.setText("正在自检：抽取 " + sampleSize + " 只股票，一次拉日 K 并评估全部规则…");
         final int size = sampleSize;
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final Backtest.Result r = Backtest.run(new ArrayList<>(all), rule, size,
+                final Backtest.Result[] rs = Backtest.runAll(new ArrayList<>(all), size,
                         new Backtest.Progress() {
                             @Override
                             public void onProgress(int done, int total) {
-                                ui.post(() -> tvResult.setText("正在回测 " + done + "/" + total
-                                        + " 只股票…"));
+                                ui.post(() -> tvResult.setText("正在回测 " + done + "/" + total + " 只股票…"));
                             }
                         });
+                final SelfCheck.Report rep = SelfCheck.evaluate(rs);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         if (isFinishing()) return;
                         backtesting = false;
-                        tvResult.setText(r.text);
+                        applySelfCheck(rep, false);
+                        tvResult.setText(rep.text + "\n\n—— 当前参照规则完整统计 ——\n\n"
+                                + rs[rep.bestRule].text);
+                        showSelfCheckDialog(rep, true);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 自动换方式：切到最优规则、开/关保守模式、重跑筛选；汇报只在有问题或手动回测时弹 */
+    private void applySelfCheck(SelfCheck.Report rep, boolean quiet) {
+        ruleIdx = rep.bestRule;
+        styleRules();
+        StockStrategy.setTighten(rep.tighten);
+        applyStrategy();
+        String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
+        Prefs.setWin(this, "selfcheck", day + "|" + rep.bestRule + "|" + (rep.tighten ? 1 : 0)
+                + "|" + String.format(Locale.US, "%.4f", rep.bestWin5));
+        if (tvNews != null && !quiet) tvNews.setText(rep.brief + " · " + signal.brief());
+    }
+
+    private void showSelfCheckDialog(SelfCheck.Report rep, boolean force) {
+        if (!force && rep.reached) return;
+        ScrollView sc = new ScrollView(this);
+        TextView t = Ui.tv(this, rep.text, 11.5f, Ui.BODY, false);
+        t.setLineSpacing(d(4), 1f);
+        t.setTextIsSelectable(true);
+        t.setPadding(d(18), d(12), d(18), d(12));
+        sc.addView(t);
+        new AlertDialog.Builder(this)
+                .setTitle(rep.reached ? "回测自检汇报（达标）" : "回测自检汇报 · 胜率未达标")
+                .setView(sc)
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("去筛选页", (d2, w) -> switchPage(PAGE_LIST))
+                .show();
+    }
+
+    /** 每天首次进入自动自检一次：不达标才弹汇报，达标只静默记录 */
+    private void autoSelfCheck() {
+        if (all.isEmpty()) return;
+        String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
+        String cached = Prefs.win(this, "selfcheck");
+        if (cached.startsWith(day + "|")) {
+            String[] p = cached.split("\\|");
+            if (p.length >= 3) {
+                try {
+                    ruleIdx = Integer.parseInt(p[1]);
+                    StockStrategy.setTighten("1".equals(p[2]));
+                    styleRules();
+                    applyStrategy();
+                } catch (Exception ignore) {
+                }
+            }
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Backtest.Result[] rs = Backtest.runAll(new ArrayList<>(all), 20, null);
+                final SelfCheck.Report rep = SelfCheck.evaluate(rs);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        applySelfCheck(rep, true);
+                        if (!rep.reached) showSelfCheckDialog(rep, false);
                     }
                 });
             }

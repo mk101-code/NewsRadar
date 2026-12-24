@@ -1,6 +1,7 @@
 package com.zzl.newsradar;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -405,11 +406,41 @@ public class BoardActivity extends Activity {
             if (it.breakTimes > 0) sb.append(" · 开板 ").append(it.breakTimes).append("次");
             sb.append(" · 连续 ").append(it.boards).append(" 跌停");
         }
-        TextView sub = Ui.tv(this, sb.toString(), 10.5f, Ui.DIM, false);
+        TextView sub = Ui.tv(this, sb.toString() + " · 点看近30日K线 ›", 10.5f, Ui.DIM, false);
         sub.setPadding(0, d(5), 0, 0);
         card.addView(sub);
 
-        card.setOnClickListener(v -> {
+        card.setOnClickListener(v -> showKLine(it));
+        return card;
+    }
+
+    /** 点股票直接看近 30 日 K 线（真实日 K 多源回退），不用跳浏览器 */
+    private void showKLine(final LimitPool.Item it) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(d(14), d(10), d(14), d(8));
+
+        TextView title = Ui.tv(this, it.name + "  " + it.code + " · 近30日K线", 14f, Ui.TEXT, true);
+        box.addView(title);
+        final TextView stat = Ui.tv(this, "正在拉取日 K 线…", 10.5f, Ui.DIM, false);
+        stat.setPadding(0, d(4), 0, d(6));
+        box.addView(stat);
+
+        final KChartView chart = new KChartView(this);
+        box.addView(chart, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView detail = Ui.tv(this, "", 10.5f, Ui.BODY, false);
+        detail.setLineSpacing(d(3), 1f);
+        detail.setPadding(0, d(6), 0, 0);
+        box.addView(detail);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, d(8), 0, 0);
+        TextView open = Ui.chip(this, "打开行情页", Ui.ACCENT, Ui.SELECT, 10f);
+        open.setPadding(d(10), d(6), d(10), d(6));
+        open.setOnClickListener(v -> {
             try {
                 String prefix = it.market == 1 ? "sh"
                         : (it.code.startsWith("8") || it.code.startsWith("4") || it.code.startsWith("92")
@@ -420,7 +451,57 @@ public class BoardActivity extends Activity {
                 Toast.makeText(this, "打不开行情页", Toast.LENGTH_SHORT).show();
             }
         });
-        return card;
+        btns.addView(open);
+        box.addView(btns);
+
+        ScrollView wrap = new ScrollView(this);
+        wrap.setVerticalScrollBarEnabled(false);
+        wrap.addView(box);
+        new AlertDialog.Builder(this)
+                .setView(wrap)
+                .setPositiveButton("关闭", null)
+                .show();
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<KBar> ks = StockApi.kline(it.secid(), 30);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        if (ks.isEmpty()) {
+                            stat.setText("日 K 拉取失败（第三方接口暂不可用），可稍后重试或点「打开行情页」");
+                            return;
+                        }
+                        chart.setData(ks, it.name);
+                        KBar f = ks.get(0), l = ks.get(ks.size() - 1);
+                        double chg = f.close > 0 ? (l.close / f.close - 1) * 100 : 0;
+                        double maxV = 0;
+                        for (KBar b : ks) maxV = Math.max(maxV, b.volume);
+                        stat.setText(ks.size() + " 根日K · " + f.date + " ~ " + l.date
+                                + " · 区间 " + sign(chg) + "% · 现价 " + String.format(Locale.US, "%.2f", l.close));
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("开 ").append(String.format(Locale.US, "%.2f", f.open))
+                                .append(" · 高 ").append(String.format(Locale.US, "%.2f", l.high))
+                                .append(" · 低 ").append(String.format(Locale.US, "%.2f", l.low))
+                                .append(" · 收 ").append(String.format(Locale.US, "%.2f", l.close))
+                                .append(" · 当日 ").append(sign(l.close / l.open * 100 - 100)).append("%\n");
+                        double ma5 = 0, ma10 = 0;
+                        int n5 = Math.min(5, ks.size()), n10 = Math.min(10, ks.size());
+                        for (int i = ks.size() - n5; i < ks.size(); i++) ma5 += ks.get(i).close;
+                        for (int i = ks.size() - n10; i < ks.size(); i++) ma10 += ks.get(i).close;
+                        ma5 /= Math.max(1, n5);
+                        ma10 /= Math.max(1, n10);
+                        sb.append("MA5 ").append(String.format(Locale.US, "%.2f", ma5))
+                                .append(" · MA10 ").append(String.format(Locale.US, "%.2f", ma10))
+                                .append(" · ").append(ma5 > ma10 ? "短均线在长均线之上" : "短均线在长均线之下")
+                                .append("\n黄线 MA5 / 蓝线 MA10 · 红涨绿跌 · 下方为成交量");
+                        detail.setText(sb.toString());
+                    }
+                });
+            }
+        }).start();
     }
 
     /** 板块带动 */

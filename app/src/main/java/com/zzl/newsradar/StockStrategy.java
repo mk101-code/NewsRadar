@@ -16,7 +16,7 @@ import java.util.Set;
 public final class StockStrategy {
 
     public static final String[] NAMES = {
-            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动"};
+            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势"};
 
     public static final String[] DESC = {
             "超大单或主力净流入为正、股价横着不动，资金在悄悄建仓",
@@ -25,7 +25,19 @@ public final class StockStrategy {
             "放量上涨、换手适中，短线动能最强的",
             "低市盈率、大市值、走势平稳的",
             "60 日跌幅大、当日出现放量翻红的",
-            "细分赛道新闻偏多且该因子历史上确实赚钱，才纳入候选"};
+            "细分赛道新闻偏多且该因子历史上确实赚钱，才纳入候选",
+            "日线多头 + 周K/月K 趋势向上、回撤可控，用真实日K 聚合"};
+
+    /** 回测自检发现胜率不达标时收紧候选，避免继续按低效规则推票 */
+    private static volatile boolean tighten = false;
+
+    public static void setTighten(boolean b) {
+        tighten = b;
+    }
+
+    public static boolean isTighten() {
+        return tighten;
+    }
 
     private StockStrategy() {
     }
@@ -67,8 +79,11 @@ public final class StockStrategy {
             // 快速跳水的票不进候选，避免"刚跳水还被推成机会"
             if (pulse != null && pulse.containsKey(s.code) && pulse.get(s.code).contains("跳水")) continue;
             if (!basicOk(s)) continue;
-            // 备用源缺少资金/量比/60 日字段，这些策略不参与命中，避免把 0 当成"没资金"误判
-            if (!s.full && (idx == 0 || idx == 2 || idx == 5)) continue;
+            // 备用源缺资金/量比/60日字段时，由 MarketLab 用真实个股资金流与日K 补齐；
+            // 只有补齐成功才让依赖这些字段的策略参与命中，绝不把 0 当作「没资金」误判
+            if ((idx == 0 || idx == 2) && !s.full && !s.fundOk) continue;
+            if (idx == 5 && !s.full && !s.kOk) continue;
+            if (idx == 7 && !s.kOk) continue;
 
             boolean hit;
             switch (idx) {
@@ -98,6 +113,13 @@ public final class StockStrategy {
                 case 6:
                     hit = newsHit(s, sig, rep);
                     break;
+                case 7:
+                    // 长线：日线 MA20>MA60，周K/月K 不同时走坏，回撤可控，不追当日大涨
+                    hit = s.kMa20 > s.kMa60 && s.kMa60 > 0
+                            && s.mChg > -10 && s.wChg > -8 && s.mDrawdown > -35
+                            && s.chgPct < 7 && s.amount > 5e7
+                            && (s.pe <= 0 || s.pe < 80);
+                    break;
                 default:
                     hit = true;
                     break;
@@ -105,15 +127,19 @@ public final class StockStrategy {
             if (!hit) continue;
 
             int base;
-            if (idx == 6) {
+            if (idx == 7) {
+                base = scoreLong(s);
+            } else if (idx == 6) {
                 base = (int) Math.round(50 + s.newsScore * 0.8);
             } else {
                 base = idx == 0 ? scoreStealth(s) : score(s, idx);
             }
-            if (idx == 1 && base < 55) continue;
+            if (idx == 1 && base < (tighten ? 66 : 55)) continue;
 
             double news = newsAdjust(s, sig, rep);
             s.newsScore = news;
+            // 回测自检不达标时收紧：不推追高、消息明确偏空的票
+            if (tighten && (s.chgPct >= 5 || news <= -3)) continue;
             double event = 0;
             if (loreCodes.contains(s.code) && rep != null) {
                 FactorLab.Factor f = rep.get(activeLoreName(rep));
@@ -256,6 +282,32 @@ public final class StockStrategy {
         return total;
     }
 
+    /** 长线：周K/月K 趋势 + 日线多头 + 回撤与量能温和，全部来自真实日K 聚合 */
+    private static int scoreLong(Stock s) {
+        double raw = 0;
+        if (s.kMa20 > s.kMa60 && s.kMa60 > 0) raw += 16;
+        else raw -= 12;
+        if (s.mChg >= 15) raw += 14;
+        else if (s.mChg >= 5) raw += 10;
+        else if (s.mChg >= 0) raw += 4;
+        else if (s.mChg < -10) raw -= 10;
+        if (s.wChg >= 6) raw += 10;
+        else if (s.wChg >= 0) raw += 5;
+        else if (s.wChg < -8) raw -= 8;
+        if (s.mUpMonths >= 2) raw += 8;
+        if (s.wUpWeeks >= 2) raw += 5;
+        if (s.mDrawdown > -12) raw += 6;
+        else if (s.mDrawdown < -30) raw -= 8;
+        if (s.kVol5 >= 0.8 && s.kVol5 <= 1.8) raw += 5;
+        else if (s.kVol5 > 3) raw -= 5;
+        if (s.chg60 > 5 && s.chg60 < 45) raw += 4;
+        else if (s.chg60 > 60) raw -= 6;   // 中期涨太多，长线不追
+        if (s.pe > 0 && s.pe <= 35) raw += 5;
+        else if (s.pe > 80) raw -= 6;
+        if (s.turnover > 15) raw -= 5;
+        return clamp(48 + raw * 0.8, 5, 96);
+    }
+
     private static int score(Stock s, int idx) {
         double raw = 0;
 
@@ -301,10 +353,12 @@ public final class StockStrategy {
 
     private static String reasons(Stock s, int idx) {
         if (!s.full) {
+            String extra = s.fundOk ? " · 主力 " + signed(s.mainRatio()) + "%（真实资金流补齐）" : "";
+            String kextra = s.kOk ? " · 量比 " + fmt(s.volRatio, 2) + "（日K推算）" : "";
             return "换手 " + fmt(s.turnover, 1) + "% · 涨跌 " + signed(s.chgPct) + "%"
                     + " · 振幅 " + fmt(s.amplitude, 1) + "% · PE "
                     + (s.pe > 0 ? fmt(s.pe, 1) : (s.pe < 0 ? "亏损" : "-"))
-                    + " · 市值 " + s.capText() + "（备用源无资金/量比字段）";
+                    + " · 市值 " + s.capText() + extra + kextra;
         }
         StringBuilder sb = new StringBuilder();
         if (idx == 0) {
@@ -384,8 +438,11 @@ public final class StockStrategy {
         } else {
             sb.append("换手").append(fmt(s.turnover, 1)).append("%")
                     .append(" · 振幅").append(fmt(s.amplitude, 1)).append("%");
+            if (s.fundOk) sb.append(" · 主力").append(signed(s.mainRatio())).append("%(补齐)");
+            if (s.kOk) sb.append(" · 60日").append(signed(s.chg60)).append("%(日K)");
         }
         if (idx == 6) sb.append(" · 消息驱动");
+        if (idx == 7 && !s.longLine.isEmpty()) sb.append(" ｜ ").append(s.longLine);
         return sb.toString();
     }
 

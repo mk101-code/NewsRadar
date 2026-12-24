@@ -1,0 +1,308 @@
+package com.zzl.newsradar;
+
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 备用行情源（新浪）只有价量、没有资金与量比/60日字段。
+ * 这里用两个真实接口给「成交额靠前」的候选补齐：
+ *  1) 新浪个股资金流 MoneyFlow.ssi_ssfx_flzjtj → 主力净流入 / 超大单净额
+ *  2) 真实日 K（新浪/腾讯/东财多源回退）→ 60日/年初至今、量比、周K/月K 趋势
+ * 结果按代码缓存 5 分钟，避免 60 秒自动刷新时反复打接口。
+ */
+public final class MarketLab {
+
+    public interface Progress {
+        void onProgress(int done, int total);
+    }
+
+    private static final long TTL = 5 * 60 * 1000L;
+    private static final String FUND_URL =
+            "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+                    + "MoneyFlow.ssi_ssfx_flzjtj?daima=";
+
+    private static final class Fund {
+        double mainNet, superNet, superRatio;
+        long ts;
+    }
+
+    private static final class KInfo {
+        double chg60, chgYtd, volRatio, wChg, mChg, mDrawdown, kMa20, kMa60, kVol5;
+        int wUpWeeks, mUpMonths;
+        long ts;
+    }
+
+    private static final Map<String, Fund> FUND = new ConcurrentHashMap<>();
+    private static final Map<String, KInfo> KINFO = new ConcurrentHashMap<>();
+
+    public static volatile int lastFundOk = 0, lastFundFail = 0;
+    public static volatile int lastKOk = 0, lastKFail = 0;
+
+    private MarketLab() {
+    }
+
+    /** 给成交额靠前的候选补字段；只补真实取到的，取不到保持 0 且不打 full 标记 */
+    public static void enrich(List<Stock> all, int fundMax, int kMax, Progress cb) {
+        lastFundOk = lastFundFail = lastKOk = lastKFail = 0;
+        if (all == null || all.isEmpty()) return;
+        List<Stock> byAmount = new ArrayList<>();
+        for (Stock s : all) if (s.amount >= 3e7 && s.price > 0) byAmount.add(s);
+        Collections.sort(byAmount, new Comparator<Stock>() {
+            @Override
+            public int compare(Stock a, Stock b) {
+                return Double.compare(b.amount, a.amount);
+            }
+        });
+        final List<Stock> fundList = new ArrayList<>();
+        final List<Stock> kList = new ArrayList<>();
+        for (Stock s : byAmount) {
+            if (fundList.size() < fundMax) fundList.add(s);
+            if (kList.size() < kMax) kList.add(s);
+        }
+
+        long now = System.currentTimeMillis();
+        final List<String> fundTodo = new ArrayList<>();
+        for (Stock s : fundList) {
+            Fund f = FUND.get(s.code);
+            if (f == null || now - f.ts > TTL) fundTodo.add(s.code);
+        }
+        final Map<String, Stock> kTodo = new LinkedHashMap<>();
+        for (Stock s : kList) {
+            KInfo k = KINFO.get(s.code);
+            if (k == null || now - k.ts > TTL) kTodo.put(s.code, s);
+        }
+        final int total = fundTodo.size() + kTodo.size();
+        if (total == 0) {
+            apply(all);
+            countApplied(all);
+            return;
+        }
+        final CountDownLatch latch = new CountDownLatch(total);
+        final AtomicInteger done = new AtomicInteger(0);
+        ExecutorService es = Executors.newFixedThreadPool(8);
+        for (final String code : fundTodo) {
+            es.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Fund f = fetchFund(code);
+                        if (f != null) {
+                            f.ts = System.currentTimeMillis();
+                            FUND.put(code, f);
+                            lastFundOk++;
+                        } else lastFundFail++;
+                    } finally {
+                        int d = done.incrementAndGet();
+                        if (cb != null) cb.onProgress(d, total);
+                        latch.countDown();
+                    }
+                }
+            });
+        }
+        for (final Map.Entry<String, Stock> e : kTodo.entrySet()) {
+            es.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        KInfo k = fetchK(e.getValue());
+                        if (k != null) {
+                            k.ts = System.currentTimeMillis();
+                            KINFO.put(e.getKey(), k);
+                            lastKOk++;
+                        } else lastKFail++;
+                    } finally {
+                        int d = done.incrementAndGet();
+                        if (cb != null) cb.onProgress(d, total);
+                        latch.countDown();
+                    }
+                }
+            });
+        }
+        try {
+            latch.await(50, TimeUnit.SECONDS);
+        } catch (InterruptedException ignore) {
+        }
+        es.shutdownNow();
+        apply(all);
+        countApplied(all);
+    }
+
+    /** 缓存命中时也让状态行显示实际生效的补齐数量 */
+    private static void countApplied(List<Stock> all) {
+        int f = 0, k = 0;
+        for (Stock s : all) {
+            if (s.fundOk) f++;
+            if (s.kOk) k++;
+        }
+        lastFundOk = f;
+        lastKOk = k;
+    }
+
+    private static void apply(List<Stock> all) {
+        for (Stock s : all) {
+            Fund f = FUND.get(s.code);
+            if (f != null) {
+                s.mainNet = f.mainNet;
+                s.superNet = f.superNet;
+                s.superRatio = f.superRatio;
+                s.fundOk = true;
+            }
+            KInfo k = KINFO.get(s.code);
+            if (k != null) {
+                s.chg60 = k.chg60;
+                s.chgYtd = k.chgYtd;
+                if (!s.full) s.volRatio = k.volRatio;
+                s.wChg = k.wChg;
+                s.mChg = k.mChg;
+                s.wUpWeeks = k.wUpWeeks;
+                s.mUpMonths = k.mUpMonths;
+                s.mDrawdown = k.mDrawdown;
+                s.kMa20 = k.kMa20;
+                s.kMa60 = k.kMa60;
+                s.kVol5 = k.kVol5;
+                s.kOk = true;
+                s.longLine = "周K 近4周 " + signed(k.wChg) + "% · 连阳 " + k.wUpWeeks + " 周"
+                        + " ｜ 月K 近3月 " + signed(k.mChg) + "% · 连阳 " + k.mUpMonths + " 月"
+                        + " · 距年内高点 " + signed(k.mDrawdown) + "%"
+                        + " ｜ 日线 MA20/MA60 " + (k.kMa60 > 0
+                        ? (k.kMa20 > k.kMa60 ? "多头" : "空头") : "-");
+            }
+        }
+    }
+
+    /** 新浪个股资金流：netamount 主力净额，r0_in-r0_out 超大单净额 */
+    private static Fund fetchFund(String code) {
+        String sym = sym(code);
+        if (sym.isEmpty()) return null;
+        String body = Util.httpGet(FUND_URL + sym);
+        if (body == null || !body.trim().startsWith("{")) return null;
+        try {
+            JSONObject o = new JSONObject(body);
+            double net = o.optDouble("netamount", 0);
+            double r0in = o.optDouble("r0_in", 0);
+            double r0out = o.optDouble("r0_out", 0);
+            if (net == 0 && r0in == 0) return null;
+            Fund f = new Fund();
+            f.mainNet = net;
+            f.superNet = r0in - r0out;
+            double r0r = o.optDouble("r0_ratio", 0);
+            f.superRatio = r0r != 0 ? r0r * 100 : 0;
+            return f;
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    private static KInfo fetchK(Stock s) {
+        List<KBar> b = StockApi.kline(s.secid(), 250);
+        if (b == null || b.size() < 40) return null;
+        KInfo k = new KInfo();
+        int n = b.size();
+        double last = b.get(n - 1).close;
+        if (last <= 0) return null;
+        if (n > 60) k.chg60 = (last / b.get(n - 61).close - 1) * 100;
+        String year = b.get(n - 1).date.substring(0, 4);
+        for (int i = n - 1; i >= 0; i--) {
+            if (!b.get(i).date.startsWith(year)) {
+                if (i + 1 < n && b.get(i + 1).close > 0) k.chgYtd = (last / b.get(i + 1).close - 1) * 100;
+                break;
+            }
+        }
+        double sum5 = 0, sum20 = 0, prev5 = 0;
+        for (int i = Math.max(0, n - 5); i < n; i++) sum5 += b.get(i).volume;
+        for (int i = Math.max(0, n - 20); i < n; i++) sum20 += b.get(i).volume;
+        for (int i = Math.max(0, n - 6); i < n - 1; i++) prev5 += b.get(i).volume;
+        int c5 = Math.min(5, n), c20 = Math.min(20, n);
+        k.kVol5 = sum20 > 0 ? (sum5 / c5) / (sum20 / c20) : 1;
+        k.volRatio = prev5 > 0 ? b.get(n - 1).volume / (prev5 / Math.max(1, Math.min(5, n - 1))) : 1;
+        k.kMa20 = ma(b, n, 20);
+        k.kMa60 = ma(b, n, 60);
+
+        List<KBar> weeks = aggregate(b, true);
+        List<KBar> months = aggregate(b, false);
+        int wn = weeks.size(), mn = months.size();
+        if (wn >= 5) k.wChg = (weeks.get(wn - 1).close / weeks.get(wn - 5).close - 1) * 100;
+        if (mn >= 4) k.mChg = (months.get(mn - 1).close / months.get(mn - 4).close - 1) * 100;
+        for (int i = wn - 1; i >= 0 && weeks.get(i).close > weeks.get(i).open; i--) k.wUpWeeks++;
+        for (int i = mn - 1; i >= 0 && months.get(i).close > months.get(i).open; i--) k.mUpMonths++;
+        double hi = 0;
+        for (int i = Math.max(0, mn - 12); i < mn; i++) hi = Math.max(hi, months.get(i).high);
+        k.mDrawdown = hi > 0 ? (last / hi - 1) * 100 : 0;
+        return k;
+    }
+
+    private static double ma(List<KBar> b, int n, int len) {
+        if (n < len) return 0;
+        double s = 0;
+        for (int i = n - len; i < n; i++) s += b.get(i).close;
+        return s / len;
+    }
+
+    /** 日K → 周K / 月K（按自然周、自然月聚合，开=首日开，收=末日收） */
+    private static List<KBar> aggregate(List<KBar> daily, boolean week) {
+        List<KBar> out = new ArrayList<>();
+        String curKey = "";
+        KBar cur = null;
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+        Calendar cal = Calendar.getInstance(Locale.CHINA);
+        cal.setFirstDayOfWeek(Calendar.MONDAY);
+        for (KBar d : daily) {
+            String key;
+            if (!week) key = d.date.length() >= 7 ? d.date.substring(0, 7) : d.date;
+            else {
+                try {
+                    Date dt = f.parse(d.date);
+                    cal.setTime(dt);
+                    key = cal.get(Calendar.YEAR) + "-" + cal.get(Calendar.WEEK_OF_YEAR);
+                } catch (Exception e) {
+                    key = d.date.length() >= 7 ? d.date.substring(0, 7) : d.date;
+                }
+            }
+            if (!key.equals(curKey)) {
+                if (cur != null) out.add(cur);
+                cur = new KBar();
+                cur.date = d.date;
+                cur.open = d.open;
+                cur.close = d.close;
+                cur.high = d.high;
+                cur.low = d.low;
+                cur.volume = d.volume;
+                curKey = key;
+            } else {
+                cur.close = d.close;
+                cur.high = Math.max(cur.high, d.high);
+                cur.low = Math.min(cur.low, d.low);
+                cur.volume += d.volume;
+            }
+        }
+        if (cur != null) out.add(cur);
+        return out;
+    }
+
+    private static String sym(String code) {
+        if (code == null || code.length() != 6) return "";
+        if (code.startsWith("6")) return "sh" + code;
+        if (code.startsWith("8") || code.startsWith("4") || code.startsWith("92")) return "bj" + code;
+        return "sz" + code;
+    }
+
+    private static String signed(double v) {
+        return String.format(Locale.US, "%+.1f", v);
+    }
+}

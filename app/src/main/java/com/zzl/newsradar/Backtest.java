@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 回测：把量价规则放到个股历史上逐日检验，统计「信号出现后」次日/5 日/10 日上涨的比例。
- * 这是唯一能对"正确率"给出数字的地方，其余地方不给准确率承诺。
+ * 一次拉取日 K 可同时评估全部规则（自检换规则用），避免重复打接口。
  */
 public final class Backtest {
 
@@ -38,6 +38,14 @@ public final class Backtest {
         public double avg1 = 0, avg5 = 0, avg10 = 0;
         public String range = "";
         public String text = "";
+
+        public double win5Rate() {
+            return n5 > 0 ? (double) win5 / n5 : 0;
+        }
+
+        public double win1Rate() {
+            return n1 > 0 ? (double) win1 / n1 : 0;
+        }
     }
 
     private Backtest() {
@@ -51,6 +59,7 @@ public final class Backtest {
             case 3: return 0;           // 主力抢筹 / 放量领涨 → 放量突破
             case 4: return 3;           // 低估值蓝筹 → 温和走强
             case 5: return 1;           // 超跌待反弹 → 超跌反弹
+            case 7: return 2;           // 长线趋势 → 均线多头
             default: return 2;          // 综合评分 → 均线多头
         }
     }
@@ -60,17 +69,24 @@ public final class Backtest {
     }
 
     public static Result run(List<Stock> pool, int ruleIdx, int sampleSize, int limit, Progress cb) {
-        Result r = new Result();
-        if (pool == null || pool.isEmpty()) {
-            r.text = "股票池为空，先刷新行情再回测。";
-            return r;
-        }
+        return evaluate(fetchBars(pool, sampleSize, limit, cb), ruleIdx);
+    }
+
+    /** 同一批日 K 上评估全部规则，用于「自检 → 自动换方式」 */
+    public static Result[] runAll(List<Stock> pool, int sampleSize, Progress cb) {
+        List<List<KBar>> bars = fetchBars(pool, sampleSize, 260, cb);
+        Result[] out = new Result[RULES.length];
+        for (int i = 0; i < RULES.length; i++) out[i] = evaluate(bars, i);
+        return out;
+    }
+
+    private static List<List<KBar>> fetchBars(List<Stock> pool, int sampleSize, int limit, Progress cb) {
+        final List<List<KBar>> bars = new ArrayList<>();
+        if (pool == null || pool.isEmpty()) return bars;
         List<Stock> pick = new ArrayList<>(pool);
         Collections.shuffle(pick, new Random(20261223L));
         if (pick.size() > sampleSize) pick = pick.subList(0, sampleSize);
         final List<Stock> sample = pick;
-
-        final List<List<KBar>> bars = new ArrayList<>();
         for (int i = 0; i < sample.size(); i++) bars.add(null);
 
         ExecutorService es = Executors.newFixedThreadPool(5);
@@ -97,7 +113,15 @@ public final class Backtest {
         } catch (InterruptedException ignore) {
         }
         es.shutdownNow();
+        return bars;
+    }
 
+    private static Result evaluate(List<List<KBar>> bars, int ruleIdx) {
+        Result r = new Result();
+        if (bars == null || bars.isEmpty()) {
+            r.text = "股票池为空，先刷新行情再回测。";
+            return r;
+        }
         int sig = 0, w1 = 0, w5 = 0, w10 = 0, n1 = 0, n5 = 0, n10 = 0;
         double s1 = 0, s5 = 0, s10 = 0;
         double winSum = 0, loseSum = 0;
