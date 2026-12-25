@@ -16,7 +16,7 @@ import java.util.Set;
 public final class StockStrategy {
 
     public static final String[] NAMES = {
-            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势", "尾盘确定性"};
+            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势", "尾盘确定性", "波段鱼身"};
 
     public static final String[] DESC = {
             "超大单或主力净流入为正、股价横着不动，资金在悄悄建仓",
@@ -27,7 +27,8 @@ public final class StockStrategy {
             "60 日跌幅大、当日出现放量翻红的",
             "细分赛道新闻偏多且该因子历史上确实赚钱，才纳入候选",
             "日线多头 + 周K/月K 趋势向上、回撤可控，用真实日K 聚合",
-            "按回测实测「扣成本后净赚比例」最高的两种日K形态选票，并给出可执行方案"};
+            "按回测实测「扣成本后净赚比例」最高的两种日K形态选票，并给出可执行方案",
+            "用真实日K 识别已走出来的持续波段（鱼身）：趋势确立、台阶上行、回调浅、未赶顶，只吃主升段中段"};
 
     /** 回测自检发现胜率不达标时收紧候选，避免继续按低效规则推票 */
     private static volatile boolean tighten = false;
@@ -85,7 +86,7 @@ public final class StockStrategy {
             // 只有补齐成功才让依赖这些字段的策略参与命中，绝不把 0 当作「没资金」误判
             if ((idx == 0 || idx == 2) && !s.full && !s.fundOk) continue;
             if (idx == 5 && !s.full && !s.kOk) continue;
-            if ((idx == 7 || idx == 8) && !s.kOk) continue;
+            if ((idx == 7 || idx == 8 || idx == 9) && !s.kOk) continue;
 
             boolean hit;
             switch (idx) {
@@ -134,6 +135,15 @@ public final class StockStrategy {
                             && (s.pe <= 0 || s.pe < 80);
                     break;
                 }
+                case 9: {
+                    // 波段鱼身：只吃已确立、仍在延续、尚未赶顶的主升段中段；鱼头鱼尾都不进
+                    hit = s.wvPhase == 2 && s.wvScore >= 52
+                            && s.kMa5 > s.kMa20 && s.kMa20 > 0
+                            && s.chgPct > -7 && s.chgPct < 8
+                            && s.amount > 5e7
+                            && (s.pe <= 0 || s.pe < 90);
+                    break;
+                }
                 default:
                     hit = true;
                     break;
@@ -141,7 +151,9 @@ public final class StockStrategy {
             if (!hit) continue;
 
             int base;
-            if (idx == 8) {
+            if (idx == 9) {
+                base = scoreWave(s);
+            } else if (idx == 8) {
                 base = scoreCertain(s);
             } else if (idx == 7) {
                 base = scoreLong(s);
@@ -326,6 +338,26 @@ public final class StockStrategy {
         return clamp(48 + raw * 0.8, 5, 96);
     }
 
+    /** 波段鱼身：按「趋势持续性」打分，越像台阶式主升段越高，赶顶特征一律扣分 */
+    private static int scoreWave(Stock s) {
+        double raw = 0;
+        raw += clamp(s.wvSlope * 1.6, 0, 16);       // MA20 上行斜率
+        raw += s.wvAbove * 20;                       // 近 20 日在 MA20 上方占比
+        raw += clamp(14 + s.wvPull, 0, 14);          // 回调浅
+        raw += clamp(s.wvVolMatch * 5, 0, 11);       // 涨放量 / 跌缩量
+        raw += Math.min(s.wvWeeks, 5) * 2.2;         // 周线连阳
+        raw += clamp(s.wvRun / 3.5, 0, 12);          // 波段已走幅度
+        if (s.wvDays >= 10 && s.wvDays <= 40) raw += 6;  // 主升段中段最优
+        else if (s.wvDays > 50) raw -= 6;                // 走太久，后段风险
+        raw -= Math.max(0, s.wvDev - 8) * 1.3;       // 乖离过大
+        raw -= Math.max(0, s.wvAccel - 10) * 0.9;    // 短期加速
+        if (s.kMa5 > s.kMa10 && s.kMa10 > s.kMa20) raw += 7;
+        if (s.chgPct >= -2 && s.chgPct <= 4) raw += 5;   // 回踩/温和上涨更适合进场
+        else if (s.chgPct >= 7) raw -= 6;
+        if (s.kVol5 > 2.2) raw -= 5;
+        return clamp(46 + raw * 0.85, 5, 96);
+    }
+
     /** 尾盘确定性：按实测「3 日内净赚比例」相关的真实日K 形态打分 */
     private static int scoreCertain(Stock s) {
         double raw = 0;
@@ -362,6 +394,15 @@ public final class StockStrategy {
     private static String execPlan(Stock s, int idx) {
         double buy = s.price;
         if (buy <= 0) return "";
+        if (idx == 9) {
+            double ma5 = s.kMa5 > 0 ? s.kMa5 : buy * 0.98;
+            double ma20 = s.kMa20 > 0 ? s.kMa20 : buy * 0.92;
+            return "吃鱼身：不追单日 >7%，等回踩 MA5 约 " + fmt(ma5, 2) + " 附近进；"
+                    + "跌破 MA20 约 " + fmt(ma20, 2) + " 或 -6% 止损离场，"
+                    + "只要「收盘在 MA20 上方 + 回调不破前低」就持有波段；"
+                    + "出现乖离 >13%、单日放量加速、周线收阴，按鱼尾处理不接最后一棒。"
+                    + "历史鱼身延续率见回测页「鱼身延续」规则，胜率≠收益。";
+        }
         return "执行：尾盘约 " + fmt(buy, 2) + " 买 → 次日挂 "
                 + fmt(buy * 1.02, 2) + "(+2%) 止盈 / " + fmt(buy * 0.99, 2)
                 + "(-1%) 止损 / 最多 3 日；胜率≠收益，历史净赚与均净见回测页";
@@ -439,6 +480,17 @@ public final class StockStrategy {
     }
 
     private static String advice(Stock s, int sc, int idx, double news, double event, double pulseBoost) {
+        if (idx == 9) {
+            // 开头不带空格，让卡片 tag 直接显示「鱼身·…」作为阶段提示
+            String w = sc >= 72 ? "鱼身·持续" : (sc >= 58 ? "鱼身·可进场" : "鱼身·观察");
+            StringBuilder wb = new StringBuilder(w);
+            if (s.wvDays >= 30) wb.append("；已走 ").append(s.wvDays).append(" 日,留意后段");
+            if (s.wvDev > 9) wb.append("；乖离偏大,等回踩");
+            if (s.wvPull < -10) wb.append("；近期回调略深");
+            if (news >= 4) wb.append("；消息面加分");
+            else if (news <= -4) wb.append("；消息面拖累");
+            return wb.toString();
+        }
         String dir;
         if (idx == 0) {
             if (s.pe <= 0) dir = "观望 · 亏损股,资金再好也不碰";
@@ -473,6 +525,10 @@ public final class StockStrategy {
     private static String basis(Stock s, int idx, NewsSignal.Signal sig,
                                FactorLab.Report rep, double event) {
         StringBuilder sb = new StringBuilder();
+        // 鱼身提示放最前面，列表单行省略时也能第一眼看到阶段与持续度
+        if (idx == 9) sb.append("【鱼身】已走 ").append(s.wvDays).append(" 日 · 持续度 ")
+                .append((int) s.wvScore).append("/100 · 距低点 ").append(signed(s.wvRun))
+                .append("% · 回撤 ").append(signed(s.wvPull)).append("% ｜ ");
         if (!s.pulseText.isEmpty()) sb.append("【异动】").append(s.pulseText).append(" · ");
         if (!s.sector.isEmpty()) sb.append(s.sector).append(" · ");
         if (sig != null && sig.count > 0 && !s.sector.isEmpty()) {

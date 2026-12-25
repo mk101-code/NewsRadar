@@ -8,10 +8,12 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -47,6 +49,10 @@ public final class MarketLab {
         // 最新一根日K 的当日形态，供「尾盘确定性」策略与执行方案使用
         double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
         int wUpWeeks, mUpMonths;
+        // 波段（鱼身）识别：全部由同一批真实日K 序列算出，不额外联网
+        int wvPhase, wvDays, wvWeeks;
+        double wvScore, wvRun, wvPos, wvSlope, wvAbove, wvPull, wvVolMatch, wvDev, wvAccel;
+        String wvLine = "";
         long ts;
     }
 
@@ -72,10 +78,32 @@ public final class MarketLab {
             }
         });
         final List<Stock> fundList = new ArrayList<>();
-        final List<Stock> kList = new ArrayList<>();
         for (Stock s : byAmount) {
             if (fundList.size() < fundMax) fundList.add(s);
-            if (kList.size() < kMax) kList.add(s);
+            else break;
+        }
+        // 日K 补齐名单：一半按成交额（保证大盘股/活跃股覆盖），另一半按细分赛道轮转配额，
+        // 让 87 个赛道尽量都有真实日K，板块级「持续波段」统计才有意义。
+        final List<Stock> kList = new ArrayList<>();
+        final Set<String> kSeen = new HashSet<>();
+        int core = (int) (kMax * 0.6);
+        for (Stock s : byAmount) {
+            if (kList.size() >= core) break;
+            if (kSeen.add(s.code)) kList.add(s);
+        }
+        Map<String, List<Stock>> byTrack = new LinkedHashMap<>();
+        for (Stock s : byAmount) {
+            String t = Sector.sectorOf(s);
+            if (t.isEmpty()) continue;
+            byTrack.computeIfAbsent(t, x -> new ArrayList<>()).add(s);  // 已按成交额降序
+        }
+        for (int round = 0; round < 4 && kList.size() < kMax; round++) {
+            for (List<Stock> l : byTrack.values()) {
+                if (kList.size() >= kMax) break;
+                if (round >= l.size()) continue;
+                Stock s = l.get(round);
+                if (kSeen.add(s.code)) kList.add(s);
+            }
         }
 
         long now = System.currentTimeMillis();
@@ -187,6 +215,19 @@ public final class MarketLab {
                 s.kMa5 = k.kMa5;
                 s.kMa10 = k.kMa10;
                 s.kDayVR = k.kDayVR;
+                s.wvPhase = k.wvPhase;
+                s.wvScore = k.wvScore;
+                s.wvRun = k.wvRun;
+                s.wvPos = k.wvPos;
+                s.wvSlope = k.wvSlope;
+                s.wvAbove = k.wvAbove;
+                s.wvPull = k.wvPull;
+                s.wvVolMatch = k.wvVolMatch;
+                s.wvDev = k.wvDev;
+                s.wvAccel = k.wvAccel;
+                s.wvDays = k.wvDays;
+                s.wvWeeks = k.wvWeeks;
+                s.wvLine = k.wvLine;
                 s.kOk = true;
                 s.longLine = "周K 近4周 " + signed(k.wChg) + "% · 连阳 " + k.wUpWeeks + " 周"
                         + " ｜ 月K 近3月 " + signed(k.mChg) + "% · 连阳 " + k.mUpMonths + " 月"
@@ -265,7 +306,105 @@ public final class MarketLab {
         double hi = 0;
         for (int i = Math.max(0, mn - 12); i < mn; i++) hi = Math.max(hi, months.get(i).high);
         k.mDrawdown = hi > 0 ? (last / hi - 1) * 100 : 0;
+        computeWave(k, b, n);
         return k;
+    }
+
+    /**
+     * 波段（鱼身）识别：只用 fetchK 已取到的真实日K 序列，不额外联网、不用未来数据。
+     * 鱼身 = 中期趋势已确立、台阶式上行、回调浅、量价配合、但还没加速赶顶。
+     */
+    private static void computeWave(KInfo k, List<KBar> b, int n) {
+        int win = Math.min(60, n);
+        int from = n - win;
+        double lo = Double.MAX_VALUE, hi = 0;
+        int loIdx = from;
+        for (int i = from; i < n; i++) {
+            if (b.get(i).close < lo) { lo = b.get(i).close; loIdx = i; }
+            if (b.get(i).close > hi) hi = b.get(i).close;
+        }
+        double last = b.get(n - 1).close;
+        if (lo <= 0 || hi <= lo || last <= 0) {
+            k.wvLine = "日K 区间数据不足，波段未判定";
+            return;
+        }
+        k.wvRun = (last / lo - 1) * 100;
+        k.wvDays = n - 1 - loIdx;
+        k.wvPos = (last - lo) / (hi - lo);
+        double ma20now = ma(b, n, 20);
+        double ma20prev = ma(b, n - 20, 20);
+        k.wvSlope = ma20prev > 0 ? (ma20now / ma20prev - 1) * 100 : 0;
+        int above = 0, tot = 0;
+        double upVol = 0, dnVol = 0;
+        int upN = 0, dnN = 0;
+        for (int i = Math.max(20, n - 20); i < n; i++) {
+            double m = ma(b, i + 1, 20);
+            tot++;
+            if (b.get(i).close > m) above++;
+            if (i > 0 && b.get(i - 1).close > 0) {
+                if (b.get(i).close >= b.get(i - 1).close) { upVol += b.get(i).volume; upN++; }
+                else { dnVol += b.get(i).volume; dnN++; }
+            }
+        }
+        k.wvAbove = tot > 0 ? (double) above / tot : 0;
+        double upAvg = upN > 0 ? upVol / upN : 0;
+        double dnAvg = dnN > 0 ? dnVol / dnN : 0;
+        k.wvVolMatch = dnAvg > 0 ? upAvg / dnAvg : (upAvg > 0 ? 2 : 1);
+        double peak = 0, pull = 0;
+        for (int i = Math.max(0, n - 10); i < n; i++) {
+            if (b.get(i).high > peak) peak = b.get(i).high;
+            if (peak > 0) pull = Math.min(pull, (b.get(i).low / peak - 1) * 100);
+        }
+        k.wvPull = pull;
+        k.wvDev = ma20now > 0 ? (last / ma20now - 1) * 100 : 0;
+        k.wvAccel = n > 3 && b.get(n - 4).close > 0 ? (last / b.get(n - 4).close - 1) * 100 : 0;
+        List<KBar> weeks = aggregate(b, true);
+        for (int i = weeks.size() - 1; i >= Math.max(0, weeks.size() - 8); i--) {
+            if (weeks.get(i).close > weeks.get(i).open) k.wvWeeks++;
+            else break;
+        }
+
+        boolean trend = k.kMa20 > k.kMa60 && k.kMa60 > 0 && k.wvSlope > 1.0;
+        boolean tail = k.wvDev > 16 || k.wvAccel > 20 || k.kVol5 > 3.0
+                || (k.wvRun > 85 && k.wvDays < 20);
+        boolean body = trend
+                && k.wvRun >= 12 && k.wvRun <= 75
+                && k.wvDays >= 8 && k.wvDays <= 60
+                && k.wvAbove >= 0.55 && k.wvPull > -14
+                && k.wvDev < 13 && k.wvAccel < 16 && k.kVol5 <= 2.6
+                && k.wvPos >= 0.45;
+        if (body) k.wvPhase = 2;
+        else if (tail) k.wvPhase = 3;
+        else if (trend && k.wvRun > 6) k.wvPhase = 1;
+        else k.wvPhase = 0;
+
+        double sc = 0;
+        sc += clamp(k.wvSlope * 2.0, 0, 18);      // 均线斜率：趋势方向
+        sc += k.wvAbove * 22;                      // 均线上方占比：台阶式上行的稳定度
+        sc += clamp(14 + k.wvPull, 0, 14);         // 回调越浅越像鱼身
+        sc += clamp(k.wvVolMatch * 6, 0, 12);      // 涨放量/跌缩量
+        sc += Math.min(k.wvWeeks, 5) * 2.4;        // 周线连阳
+        sc += clamp(k.wvRun / 3.0, 0, 14);         // 已走幅度
+        sc -= Math.max(0, k.wvDev - 8) * 1.2;      // 乖离过大扣分
+        sc -= Math.max(0, k.wvAccel - 12) * 0.8;   // 短期加速扣分
+        sc += (1 - Math.min(1, Math.abs(k.wvPos - 0.7))) * 6;
+        k.wvScore = clamp(sc, 0, 100);
+        if (k.wvPhase == 3) k.wvScore = Math.min(k.wvScore, 45);  // 鱼尾不给高分
+
+        String ph = k.wvPhase == 2 ? "鱼身·主升段" : (k.wvPhase == 3 ? "鱼尾·赶顶/衰竭"
+                : (k.wvPhase == 1 ? "鱼头·刚启动" : "无明显波段"));
+        k.wvLine = ph + " · 已走 " + k.wvDays + " 日 · 距阶段低点 " + signed(k.wvRun) + "%"
+                + " · MA20斜率 " + signed(k.wvSlope) + "%"
+                + " · 近20日在MA20上方 " + (int) (k.wvAbove * 100) + "%"
+                + " · 10日最大回撤 " + signed(k.wvPull) + "%"
+                + " · 量价配合 " + String.format(Locale.US, "%.2f", k.wvVolMatch)
+                + " · 乖离 " + signed(k.wvDev) + "%"
+                + " · 周连阳 " + k.wvWeeks + " 周"
+                + " · 持续度 " + (int) k.wvScore + "/100";
+    }
+
+    private static double clamp(double v, double lo, double hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 
     private static double ma(List<KBar> b, int n, int len) {

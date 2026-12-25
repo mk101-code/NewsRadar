@@ -67,6 +67,22 @@ public class Stock {
     public double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
     public String execLine = ""; // 可执行方案：买入价 / 止盈 / 止损 / 历史赚钱概率
 
+    /** 波段（鱼身）识别：由 MarketLab 用真实日K 序列算出，kOk 为真才有效 */
+    public int wvPhase = 0;      // 0 无明显波段 / 1 鱼头 / 2 鱼身 / 3 鱼尾
+    public double wvScore;       // 持续度 0~100
+    public double wvRun;         // 距近 60 日阶段低点涨幅 %
+    public double wvPos;         // 在 60 日高低区间的位置 0~1
+    public double wvSlope;       // MA20 相对 20 日前斜率 %
+    public double wvAbove;       // 近 20 日收盘在 MA20 上方占比
+    public double wvPull;        // 近 10 日最大回撤 %（负）
+    public double wvVolMatch;    // 上涨日均量 / 下跌日均量
+    public double wvDev;         // 收盘对 MA20 乖离 %
+    public double wvAccel;       // 近 3 日涨幅 %
+    public int wvDays;           // 从阶段低点已走交易日数
+    public int wvWeeks;          // 近 8 周连阳数
+    public String wvLine = "";   // 波段阶段与持续度依据
+    public String waveLine = ""; // 所属赛道的板块级持续波段提示
+
     public String secid() {
         return market == 1 ? "1." + code : "0." + code;
     }

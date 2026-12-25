@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Backtest {
 
-    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强", "强势回踩", "尾盘收阳"};
+    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强", "强势回踩", "尾盘收阳", "鱼身延续"};
 
     public static final String[] RULE_DESC = {
             "收盘创 20 日新高 + 成交量放大到 5 日均量 1.8 倍 + 当日涨幅 1%~9%",
@@ -31,7 +31,8 @@ public final class Backtest {
             "MA5>MA10>MA20 + 收盘创 10 日新高 + 当日涨幅小于 7%",
             "连续 3 日上涨 + 累计涨幅小于 15% + 成交量未明显放大",
             "当日涨幅 -3%~2% + MA5>MA20 + 未跌破 MA20 6% + 量能温和（回踩不破位）",
-            "当日收阳且实体≥1% + 上影≤25% + 涨幅 1%~7% + 量能温和（尾盘收在高位）"
+            "当日收阳且实体≥1% + 上影≤25% + 涨幅 1%~7% + 量能温和（尾盘收在高位）",
+            "持续波段主升段：MA20>MA60 且上行 + 距 60 日低点涨 12%~75% + 近 20 日多数收在 MA20 上方 + 乖离/加速/量能未赶顶"
     };
 
     /** 执行规则参数：全部来自真实日 K 网格实测，写死保证可复核 */
@@ -87,6 +88,7 @@ public final class Backtest {
             case 5: return 1;           // 超跌待反弹 → 超跌反弹
             case 7: return 2;           // 长线趋势 → 均线多头
             case 8: return 5;           // 尾盘确定性 → 尾盘收阳
+            case 9: return 6;           // 波段鱼身 → 鱼身延续
             default: return 3;          // 综合评分 / 消息驱动 → 温和走强
         }
     }
@@ -323,7 +325,7 @@ public final class Backtest {
                 return chg >= -3 && chg <= 2 && ma5 > ma20 && dev > -6
                         && avg5 > 0 && cur.volume >= avg5 * 0.8 && cur.volume <= avg5 * 2.5;
             }
-            default: { // 尾盘收阳
+            case 5: { // 尾盘收阳
                 double body = cur.open > 0 ? (cur.close / cur.open - 1) * 100 : 0;
                 double upper = cur.high > cur.low ? (cur.high - cur.close) / (cur.high - cur.low) : 1;
                 double avg5 = avgVol(b, i - 5, i - 1);
@@ -331,6 +333,35 @@ public final class Backtest {
                         && chg >= 1 && chg <= 7
                         && avg5 > 0 && cur.volume >= avg5 * 0.8 && cur.volume <= avg5 * 2.5;
             }
+            case 6: { // 鱼身延续：只用信号日及之前的日K 判定，无未来函数
+                if (i < 61) return false;
+                // 本类 ma(b, i, n) 以索引 i 结尾（含），与其它规则口径一致，不能用 i+1
+                double ma20 = ma(b, i, 20), ma60 = ma(b, i, 60);
+                double ma20prev = ma(b, i - 20, 20);
+                double slope = ma20prev > 0 ? (ma20 / ma20prev - 1) * 100 : 0;
+                double lo = Double.MAX_VALUE, hi = 0;
+                for (int k2 = i - 60; k2 <= i; k2++) {
+                    lo = Math.min(lo, b.get(k2).close);
+                    hi = Math.max(hi, b.get(k2).close);
+                }
+                double run = lo > 0 ? (b.get(i).close / lo - 1) * 100 : 0;
+                double pos = hi > lo ? (b.get(i).close - lo) / (hi - lo) : 0;
+                int above = 0;
+                for (int k2 = i - 19; k2 <= i; k2++) {
+                    if (b.get(k2).close > ma(b, k2, 20)) above++;
+                }
+                double dev = ma20 > 0 ? (b.get(i).close / ma20 - 1) * 100 : 0;
+                double accel = i > 3 && b.get(i - 3).close > 0
+                        ? (b.get(i).close / b.get(i - 3).close - 1) * 100 : 0;
+                double avg5 = avgVol(b, i - 5, i - 1);
+                double avg20 = avgVol(b, i - 20, i - 1);
+                double volMatch = avg20 > 0 ? (avg5 / 5) / (avg20 / 20) : 1;
+                return ma20 > ma60 && ma60 > 0 && slope > 1.0
+                        && run >= 12 && run <= 75 && above >= 11 && pos >= 0.45
+                        && dev < 13 && accel < 16 && volMatch <= 2.6 && chg < 8;
+            }
+            default:
+                return false;
         }
     }
 

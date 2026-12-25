@@ -64,7 +64,7 @@ public class StockActivity extends Activity {
 
     private ListView list;
     private Adapter adapter;
-    private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvReview, tvResult, tvNews;
+    private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvWave, tvReview, tvResult, tvNews;
     private TextView navSel, navTest, navRev;
     private View pageList, pageTest, pageReview;
     private LinearLayout trackBoxRef, parentBoxRef;
@@ -95,6 +95,7 @@ public class StockActivity extends Activity {
     private TextView tvPulse;
     private TextView tvFocusMeta;
     private LinearLayout focusBox;
+    private final List<WaveLab.Band> bands = new ArrayList<>();
     private long lastUpdate = 0;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -232,6 +233,14 @@ public class StockActivity extends Activity {
             if (!all.isEmpty() && !backtesting) startBacktest();  // 点参照胜率直接开始回测，少点一次
         });
         root.addView(tvWin);
+
+        // 板块级持续波段（鱼身）提示：点开看赛道榜，可直接切到该赛道吃鱼身
+        tvWave = Ui.tv(this, "持续波段：等待日K 补齐…", 10.5f, 0xFFE8B96A, false);
+        tvWave.setPadding(d(16), 0, d(16), d(8));
+        tvWave.setSingleLine(true);
+        tvWave.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvWave.setOnClickListener(v -> showWaveDialog());
+        root.addView(tvWave);
 
         FrameLayout content = new FrameLayout(this);
         content.setLayoutParams(new LinearLayout.LayoutParams(
@@ -443,7 +452,7 @@ public class StockActivity extends Activity {
         pageBox.setOrientation(LinearLayout.VERTICAL);
         pageBox.setPadding(d(16), 0, d(16), d(12));
 
-        TextView intro = Ui.tv(this, "一次拉日 K 同时评估六条规则，自动切到「扣成本后最赚钱」的那条。\n"
+        TextView intro = Ui.tv(this, "一次拉日 K 同时评估七条规则，自动切到「扣成本后最赚钱」的那条。\n"
                 + "口径：当天买入价 → 当日收盘 / 次日开盘；尾盘按收盘价买入 → +0.5% 止盈、最多持 3 日。\n"
                 + "目标净赚 90% 且平均净收益为正；不达标会弹汇报、自动收紧候选并给出改进提示。", 11f, Ui.DIM, false);
         intro.setLineSpacing(d(4), 1f);
@@ -510,7 +519,7 @@ public class StockActivity extends Activity {
 
         ScrollView sc = new ScrollView(this);
         sc.setVerticalScrollBarEnabled(false);
-        tvResult = Ui.tv(this, "点「自检并回测」：一次拉日 K 评全部六条规则，自动换到净赚最高的一条。\n\n"
+        tvResult = Ui.tv(this, "点「自检并回测」：一次拉日 K 评全部七条规则，自动换到净赚最高的一条。\n\n"
                 + "胜率高不等于赚钱：把止盈压到接近成本，赚钱次数能到 90% 以上，"
                 + "但少数大亏会吃掉多数小赚，所以汇报里同时给「平均净收益」。\n\n"
                 + "回测用的是日 K 线量价规则，和「筛选」页实时评分不是同一套定义，"
@@ -756,6 +765,73 @@ public class StockActivity extends Activity {
         }
     }
 
+    /** 持续波段榜：板块级持续行情 + 一键切到该赛道的「波段鱼身」策略 */
+    private void showWaveDialog() {
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(d(20), d(16), d(20), d(4));
+
+        box.addView(Ui.tv(this, "持续波段 · 吃鱼身", 17f, Ui.TEXT, true));
+        TextView intro = Ui.tv(this, WaveLab.intro(), 11f, Ui.DIM, false);
+        intro.setLineSpacing(d(3), 1f);
+        intro.setPadding(0, d(8), 0, d(10));
+        box.addView(intro);
+
+        LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        TextView allBtn = Ui.chip(this, "看全市场鱼身（切到「波段鱼身」策略）", Ui.ACCENT, 0xFF17243B, 11f);
+        allBtn.setPadding(d(10), d(7), d(10), d(7));
+        allBtn.setOnClickListener(v -> {
+            parentFilter = "";
+            trackFilter = "";
+            strategyIdx = 9;
+            buildParentChips();
+            buildTrackChips();
+            styleStrategies();
+            switchPage(PAGE_LIST);
+            applyStrategy();
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        listBox.addView(allBtn);
+
+        if (bands.isEmpty()) {
+            TextView t = Ui.tv(this, "还没有真实日K 补齐结果，点「刷新」拉取行情后会自动补。",
+                    11.5f, Ui.DIM, false);
+            t.setPadding(0, d(10), 0, 0);
+            listBox.addView(t);
+        }
+        int n = 0;
+        for (final WaveLab.Band b : bands) {
+            if (n++ >= 20 || (b.bodies == 0 && !b.sustained)) continue;
+            TextView t = Ui.tv(this, (b.sustained ? "● " : "· ") + b.track + "（" + b.parent + "）\n"
+                            + "   " + b.line() + (b.leaders.isEmpty() ? "" : "\n   代表：" + b.leaders),
+                    11.5f, b.sustained ? 0xFFE8B96A : 0xFFC3CBD9, false);
+            t.setLineSpacing(d(2), 1f);
+            t.setPadding(0, d(10), 0, d(10));
+            t.setOnClickListener(v -> {
+                parentFilter = b.parent;
+                trackFilter = b.track;
+                strategyIdx = 9;
+                buildParentChips();
+                buildTrackChips();
+                styleStrategies();
+                switchPage(PAGE_LIST);
+                applyStrategy();
+                if (holder[0] != null) holder[0].dismiss();
+            });
+            listBox.addView(t);
+            listBox.addView(Ui.line(this, Ui.LINE));
+        }
+        ScrollView sc = new ScrollView(this);
+        sc.addView(listBox);
+        int hh = getResources().getDisplayMetrics().heightPixels * 55 / 100;
+        box.addView(sc, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, hh));
+        holder[0] = new AlertDialog.Builder(this)
+                .setView(box).setNegativeButton("关闭", null).show();
+    }
+
     private void updateNewsLine() {
         if (tvNews == null) return;
         String base = signal.brief();
@@ -895,6 +971,7 @@ public class StockActivity extends Activity {
         if (tvAuto != null) tvAuto.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (tvRefresh != null) tvRefresh.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (tvWin != null) tvWin.setVisibility(onList ? View.VISIBLE : View.GONE);
+        if (tvWave != null) tvWave.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (newsRow != null) newsRow.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (p == PAGE_REVIEW) {
             renderReview();
@@ -957,9 +1034,8 @@ public class StockActivity extends Activity {
                         buildParentChips();
                         buildTrackChips();
                         updateNewsLine();
-                        // 备用源缺资金/量比/60日字段，用真实个股资金流 + 日K 补齐后再跑策略
-                        if (StockApi.lastMode == 1) enrichMarketAsync();
-                        else applyStrategy();
+                        // 波段/长线/尾盘指标两种行情源都需要真实日K；5 分钟缓存，重复刷新不重复联网
+                        enrichMarketAsync();
                         // 每天首次进入自动检验一次，保证"量化那个"真的参与打分
                         String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
                         if (!day.equals(report.day)) startVerify();
@@ -980,7 +1056,9 @@ public class StockActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                MarketLab.enrich(new ArrayList<>(all), 260, 160, new MarketLab.Progress() {
+                // 备用基础源才需要补资金流；日K 名单按成交额 + 赛道配额取 300 只
+                MarketLab.enrich(new ArrayList<>(all), StockApi.lastMode == 1 ? 260 : 0, 300,
+                        new MarketLab.Progress() {
                     @Override
                     public void onProgress(int done, int total) {
                         ui.post(() -> tvStatus.setText("补齐行情字段 " + done + "/" + total + "…"));
@@ -998,7 +1076,20 @@ public class StockActivity extends Activity {
         }).start();
     }
 
+    /** 出候选前本地汇总一次板块持续波段；纯本地计算，不联网 */
+    private void refreshWave() {
+        bands.clear();
+        bands.addAll(WaveLab.scan(all));
+        if (tvWave != null) tvWave.setText(WaveLab.hint(bands));
+        Map<String, String> hints = WaveLab.trackHints(bands);
+        for (Stock s : all) {
+            String h = hints.get(Sector.sectorOf(s));
+            s.waveLine = h == null ? "" : h;
+        }
+    }
+
     private void applyStrategy() {
+        refreshWave();
         List<Stock> pool = all;
         if (!parentFilter.isEmpty()) {
             pool = new ArrayList<>();
@@ -1655,7 +1746,9 @@ public class StockActivity extends Activity {
                     : (s.chgPct < 0 ? Ui.DOWN : Ui.SUB));
             h.price.setTextColor(s.chgPct > 0 ? 0xFFFF8A8A
                     : (s.chgPct < 0 ? 0xFF5FE0AC : Ui.TEXT));
-            h.tag.setText(s.tag() + (s.sector.isEmpty() ? "" : " · " + s.sector));
+            String waveTag = s.kOk && s.wvPhase == 2 ? " · 鱼身"
+                    : (s.kOk && s.wvPhase == 3 ? " · 鱼尾慎入" : "");
+            h.tag.setText(s.tag() + (s.sector.isEmpty() ? "" : " · " + s.sector) + waveTag);
             h.tag.setTextColor(s.score >= 72 ? Ui.GOOD
                     : (s.score >= 58 ? Ui.MUTED : Ui.DIM));
 
@@ -1726,6 +1819,15 @@ public class StockActivity extends Activity {
         }
         if (!s.pulseText.isEmpty()) {
             sb.append("\n【准实时异动】\n").append(s.pulseText).append("\n");
+        }
+        if (!s.wvLine.isEmpty()) {
+            sb.append("\n【波段阶段 · 鱼身识别】\n").append(s.wvLine).append("\n");
+            sb.append("鱼头=趋势未确立，鱼身=可吃的主升段，鱼尾=赶顶衰竭不选；"
+                    + "均来自真实日K 序列，不含未来数据。\n");
+        }
+        if (!s.waveLine.isEmpty()) {
+            sb.append("\n【板块持续波段】\n").append(s.waveLine)
+                    .append("\n可在选股页点「持续波段」看赛道榜，或切到「波段鱼身」策略。\n");
         }
         if (s.reduceFlag > 0) {
             sb.append("\n公告提示：").append(s.reduceTitle).append("\n");

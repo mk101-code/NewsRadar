@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.8";
-    private static final int BUILD = 19;
+    private static final String VERSION = "2.9";
+    private static final int BUILD = 20;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,12 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.8  build " + BUILD));
+        s4.addView(logTitle("v2.9  build " + BUILD));
+        s4.addView(logBody("· 新增「波段鱼身」识别：用真实日K 序列判断一只票处在鱼头（趋势未确立）/ 鱼身（持续主升段）/ 鱼尾（赶顶衰竭）/ 无明显波段，依据 MA20 斜率、距阶段低点涨幅与已走天数、近20日在 MA20 上方占比、10日回撤、涨放量跌缩量、乖离与短期加速、周线连阳算出 0~100 持续度\n"
+                + "· 新增第 10 个选股策略「波段鱼身」：只吃已确立且未赶顶的中段，买入依据写明鱼身第几日/持续度/回撤，执行方案给「回踩 MA5 进、破 MA20 或 -6% 离场、不追单日 >7%、出现乖离>13% 或放量加速按鱼尾处理」\n"
+                + "· 新增板块级「持续波段」提示与榜单：按细分赛道汇总鱼身只数/占比/平均持续度/代表股，≥3 只鱼身且占日K覆盖 ≥30% 判为板块级持续行情（类似机器人那种整条赛道一起走），点赛道可直接切到该赛道的鱼身股；所有策略下列表卡片都对鱼身股标「鱼身」、鱼尾股标「鱼尾慎入」\n"
+                + "· 日K 补齐名单改为「成交额 + 87 赛道轮转配额」，上限 160→300 只，两种行情源都补齐；回测新增第 7 条「鱼身延续」规则，用真实历史日K 给出鱼身信号后的 5/10 日延续率与扣成本净赚，不把形态统计当预测胜率"));
+        s4.addView(logTitle("v2.8  build 19"));
         s4.addView(logBody("· 回测口径改成你关心的「当天买能不能赚钱」：买入价=当日开盘时看当日收盘/次日开盘是否高于买入价；买入价=当日收盘（尾盘可成交）时按 +0.5% 限价止盈、最多持 3 日、扣 0.1% 成本算真正净赚比例与平均净收益，旧 5 日上涨概率只作对照\n"
                 + "· 自检达标改为「净赚≥90% 且平均净收益为正」，不再用 5 日上涨概率凑数；汇报里明确「次日开盘高于买入价」上限约 40%（隔夜跳空随机性），以及「胜率高但均净为负」的陷阱\n"
                 + "· 真实日K 网格实测新增两条规则「强势回踩」「尾盘收阳」（共 6 条），并新增第 9 个选股策略「尾盘确定性」：用真实日K 的实体/上影/MA5·MA20/量能比选票，买入依据与详情页给出可执行方案（尾盘买 → 次日 +2% 止盈 / -1% 止损 / 最多 3 日）\n"
