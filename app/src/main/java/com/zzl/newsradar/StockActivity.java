@@ -443,9 +443,9 @@ public class StockActivity extends Activity {
         pageBox.setOrientation(LinearLayout.VERTICAL);
         pageBox.setPadding(d(16), 0, d(16), d(12));
 
-        TextView intro = Ui.tv(this, "一次拉日 K 同时评估四条规则，自动切到当前胜率最高的那条。\n"
-                + "目标胜率 90%：不达标会弹汇报、自动收紧候选，并给出改算法的提示；"
-                + "「复盘」页才是它自己选出来的票后来怎么样。", 11f, Ui.DIM, false);
+        TextView intro = Ui.tv(this, "一次拉日 K 同时评估六条规则，自动切到「扣成本后最赚钱」的那条。\n"
+                + "口径：当天买入价 → 当日收盘 / 次日开盘；尾盘按收盘价买入 → +0.5% 止盈、最多持 3 日。\n"
+                + "目标净赚 90% 且平均净收益为正；不达标会弹汇报、自动收紧候选并给出改进提示。", 11f, Ui.DIM, false);
         intro.setLineSpacing(d(4), 1f);
         intro.setPadding(0, 0, 0, d(10));
         pageBox.addView(intro);
@@ -510,9 +510,10 @@ public class StockActivity extends Activity {
 
         ScrollView sc = new ScrollView(this);
         sc.setVerticalScrollBarEnabled(false);
-        tvResult = Ui.tv(this, "点「开始回测」做一次自检：一次拉日 K 评全部规则，"
-                + "自动换到最优规则；不达标会弹汇报并开启保守模式。\n\n"
-                + "回测用的是日 K 线量价规则，和「筛选」页的实时评分不是同一套定义，"
+        tvResult = Ui.tv(this, "点「自检并回测」：一次拉日 K 评全部六条规则，自动换到净赚最高的一条。\n\n"
+                + "胜率高不等于赚钱：把止盈压到接近成本，赚钱次数能到 90% 以上，"
+                + "但少数大亏会吃掉多数小赚，所以汇报里同时给「平均净收益」。\n\n"
+                + "回测用的是日 K 线量价规则，和「筛选」页实时评分不是同一套定义，"
                 + "它的胜率不能给实时候选背书。", 12f, 0xFFC3CBD9, false);
         tvResult.setLineSpacing(d(6), 1f);
         tvResult.setTextIsSelectable(true);
@@ -1117,8 +1118,9 @@ public class StockActivity extends Activity {
             @Override
             public void run() {
                 final Backtest.Result r = Backtest.run(pool, rule, 25, 150, null);
-                final String v = today + "|" + r.win5 + "|" + r.n5 + "|" + r.win1 + "|" + r.n1
-                        + "|" + r.range;
+                // 只缓存「赚钱口径」：净赚次数 / 样本 / 平均净收益(×1000 取整) / 区间
+                final String v = today + "|" + r.execWin + "|" + r.execN
+                        + "|" + Math.round(r.avgNet * 1000) + "|" + r.range;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1134,15 +1136,16 @@ public class StockActivity extends Activity {
 
     private void showWin(String v, int rule) {
         String[] p = v.split("\\|");
-        if (p.length < 5) {
+        if (p.length < 4) {
             tvWin.setText("");
             return;
         }
-        int w5 = pi(p[1]), n5 = pi(p[2]), w1 = pi(p[3]), n1 = pi(p[4]);
-        String s5 = n5 > 0 ? String.format(Locale.US, "%.1f%%", w5 * 100.0 / n5) : "-";
-        String s1 = n1 > 0 ? String.format(Locale.US, "%.1f%%", w1 * 100.0 / n1) : "-";
-        tvWin.setText("参照「" + Backtest.RULES[rule] + "」历史胜率 5日 " + s5
-                + "（" + n5 + "次）· 次日 " + s1 + "　点开看回测 ›");
+        int w = pi(p[1]), n = pi(p[2]);
+        double net = pi(p[3]) / 1000.0;
+        String s = n > 0 ? String.format(Locale.US, "%.1f%%", w * 100.0 / n) : "-";
+        tvWin.setText("参照「" + Backtest.RULES[rule] + "」历史净赚 " + s
+                + "（" + n + "次）· 均净 " + String.format(Locale.US, "%+.2f", net)
+                + "%　点开看回测 ›");
     }
 
     private static int pi(String s) {
@@ -1466,7 +1469,7 @@ public class StockActivity extends Activity {
         applyStrategy();
         String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
         Prefs.setWin(this, "selfcheck", day + "|" + rep.bestRule + "|" + (rep.tighten ? 1 : 0)
-                + "|" + String.format(Locale.US, "%.4f", rep.bestWin5));
+                + "|" + String.format(Locale.US, "%.4f", rep.moneyRate));
         if (tvNews != null && !quiet) tvNews.setText(rep.brief + " · " + signal.brief());
     }
 
@@ -1716,6 +1719,7 @@ public class StockActivity extends Activity {
         sb.append("目标　　").append(fmt(s.price * (1 + target / 100)))
                 .append("（+").append((int) target).append("%）\n");
         sb.append("\n【买入依据】\n").append(s.basis.isEmpty() ? s.reasons : s.basis).append("\n");
+        if (!s.execLine.isEmpty()) sb.append("\n【可执行方案】\n").append(s.execLine).append("\n");
         sb.append("\n判定依据：").append(s.reasons).append("\n");
         if (!s.newsLine.isEmpty()) {
             sb.append("\n【消息面与量化检验】\n").append(s.newsLine).append("\n");

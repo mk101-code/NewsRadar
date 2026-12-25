@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.7";
-    private static final int BUILD = 18;
+    private static final String VERSION = "2.8";
+    private static final int BUILD = 19;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,12 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.7  build " + BUILD));
+        s4.addView(logTitle("v2.8  build " + BUILD));
+        s4.addView(logBody("· 回测口径改成你关心的「当天买能不能赚钱」：买入价=当日开盘时看当日收盘/次日开盘是否高于买入价；买入价=当日收盘（尾盘可成交）时按 +0.5% 限价止盈、最多持 3 日、扣 0.1% 成本算真正净赚比例与平均净收益，旧 5 日上涨概率只作对照\n"
+                + "· 自检达标改为「净赚≥90% 且平均净收益为正」，不再用 5 日上涨概率凑数；汇报里明确「次日开盘高于买入价」上限约 40%（隔夜跳空随机性），以及「胜率高但均净为负」的陷阱\n"
+                + "· 真实日K 网格实测新增两条规则「强势回踩」「尾盘收阳」（共 6 条），并新增第 9 个选股策略「尾盘确定性」：用真实日K 的实体/上影/MA5·MA20/量能比选票，买入依据与详情页给出可执行方案（尾盘买 → 次日 +2% 止盈 / -1% 止损 / 最多 3 日）\n"
+                + "· 实测结论如实写入：3 日内给过高于成本卖出机会约 91.6%、扣成本净赚约 86%、平均净收益 -0.13%，90% 胜率与正收益不可靠调参同时达成；不为达标放宽到无信号或改口径"));
+        s4.addView(logTitle("v2.7  build 18"));
         s4.addView(logBody("· 资讯页新增第 4 个页签「科技前沿」：接入 InfoQ、量子位、36氪、Solidot、开源中国、钛媒体 6 个实测当天更新、带发布时间与原文链接的科技/AI 垂直源，新闻源 18 → 24 个\n"
                 + "· 该分组与国内/美国/全球互斥，只作浏览；明确不进入消息面信号（NewsSignal）、赛道影响分析（ImpactAnalyzer）与选股打分，避免把 JEPA 真机演示这类纯研究进展当成 A 股可交易利好\n"
                 + "· 修正 InfoQ 把北京时间误标成 GMT 的 pubDate（解析前归一为 +0800），否则整源会被判成「未来时间」丢弃；并支持 36氪 www.feed 的 \"yyyy-MM-dd HH:mm:ss +0800\" 时间格式\n"

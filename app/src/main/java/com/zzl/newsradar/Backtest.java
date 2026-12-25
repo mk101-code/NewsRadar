@@ -12,19 +12,32 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 回测：把量价规则放到个股历史上逐日检验，统计「信号出现后」次日/5 日/10 日上涨的比例。
- * 一次拉取日 K 可同时评估全部规则（自检换规则用），避免重复打接口。
+ * 回测：把量价规则放到个股历史上逐日检验。
+ *
+ * 两套口径分开统计，避免把「上涨概率」当成「能赚钱」：
+ *  1) 用户口径：买入价 = 信号日开盘价（当天买）。看当日收盘是否高于买入价、
+ *     次日开盘是否高于买入价、两者是否同时成立。
+ *  2) 执行口径：买入价 = 信号日收盘价（尾盘真实可成交价）。按固定执行规则
+ *     （次日挂 +0.5% 限价止盈、最多持有 3 日、第 3 日收盘退出）算扣成本后的净收益。
+ * 旧口径（次日/5日/10 日收盘上涨概率）保留作对照。全部不使用未来函数。
  */
 public final class Backtest {
 
-    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强"};
+    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强", "强势回踩", "尾盘收阳"};
 
     public static final String[] RULE_DESC = {
             "收盘创 20 日新高 + 成交量放大到 5 日均量 1.8 倍 + 当日涨幅 1%~9%",
             "近 20 日跌超 12% + 当日收阳 + 成交量高于 5 日均量 1.2 倍",
             "MA5>MA10>MA20 + 收盘创 10 日新高 + 当日涨幅小于 7%",
-            "连续 3 日上涨 + 累计涨幅小于 15% + 成交量未明显放大"
+            "连续 3 日上涨 + 累计涨幅小于 15% + 成交量未明显放大",
+            "当日涨幅 -3%~2% + MA5>MA20 + 未跌破 MA20 6% + 量能温和（回踩不破位）",
+            "当日收阳且实体≥1% + 上影≤25% + 涨幅 1%~7% + 量能温和（尾盘收在高位）"
     };
+
+    /** 执行规则参数：全部来自真实日 K 网格实测，写死保证可复核 */
+    public static final double COST = 0.001;         // 往返交易成本约 0.1%
+    public static final double TAKE_PROFIT = 0.005;  // +0.5% 限价止盈
+    public static final int HOLD_DAYS = 3;           // 最多持有 3 个交易日
 
     public interface Progress {
         void onProgress(int done, int total);
@@ -36,16 +49,29 @@ public final class Backtest {
         public int win1 = 0, win5 = 0, win10 = 0;
         public int n1 = 0, n5 = 0, n10 = 0;
         public double avg1 = 0, avg5 = 0, avg10 = 0;
+
+        // 用户口径（买入价=当日开盘）
+        public int dayN = 0, dayWin = 0;       // 当日收盘 > 买入价
+        public int openN = 0, openWin = 0;     // 次日开盘 > 买入价
+        public int bothN = 0, bothWin = 0;     // 两者同时成立
+
+        // 执行口径（买入价=当日收盘，尾盘可成交）
+        public int execN = 0, execWin = 0;     // 扣成本后净收益 > 0
+        public int chanceN = 0, chanceWin = 0;// 3 日内最高价 > 买入价（给过卖出机会）
+        public double avgNet = 0;              // 平均净收益 %
+        public double avgWin = 0, avgLose = 0;// 平均盈利/平均亏损 %
+
         public String range = "";
         public String text = "";
 
-        public double win5Rate() {
-            return n5 > 0 ? (double) win5 / n5 : 0;
-        }
-
-        public double win1Rate() {
-            return n1 > 0 ? (double) win1 / n1 : 0;
-        }
+        public double win5Rate() { return n5 > 0 ? (double) win5 / n5 : 0; }
+        public double win1Rate() { return n1 > 0 ? (double) win1 / n1 : 0; }
+        /** 自检达标判定以此为准：扣成本后真正赚钱的比例 */
+        public double moneyRate() { return execN > 0 ? (double) execWin / execN : 0; }
+        public double chanceRate() { return chanceN > 0 ? (double) chanceWin / chanceN : 0; }
+        public double openRate() { return openN > 0 ? (double) openWin / openN : 0; }
+        public double bothRate() { return bothN > 0 ? (double) bothWin / bothN : 0; }
+        public double dayRate() { return dayN > 0 ? (double) dayWin / dayN : 0; }
     }
 
     private Backtest() {
@@ -57,10 +83,11 @@ public final class Backtest {
             case 0: return 3;           // 资金潜伏 → 温和走强
             case 2:
             case 3: return 0;           // 主力抢筹 / 放量领涨 → 放量突破
-            case 4: return 3;           // 低估值蓝筹 → 温和走强
+            case 4: return 4;           // 低估值蓝筹 → 强势回踩
             case 5: return 1;           // 超跌待反弹 → 超跌反弹
             case 7: return 2;           // 长线趋势 → 均线多头
-            default: return 2;          // 综合评分 → 均线多头
+            case 8: return 5;           // 尾盘确定性 → 尾盘收阳
+            default: return 3;          // 综合评分 / 消息驱动 → 温和走强
         }
     }
 
@@ -139,46 +166,58 @@ public final class Backtest {
             for (int i = 25; i < b.size(); i++) {
                 if (!hit(b, i, ruleIdx)) continue;
                 sig++;
-                double base = b.get(i).close;
+                double base = b.get(i).close;   // 旧口径：信号日收盘
                 if (i + 1 < b.size()) {
                     double r1 = b.get(i + 1).close / base - 1;
-                    n1++;
-                    s1 += r1;
-                    if (r1 > 0) {
-                        w1++;
-                        winSum += r1;
-                        winN++;
-                    } else {
-                        loseSum += Math.abs(r1);
-                        loseN++;
+                    n1++; s1 += r1;
+                    if (r1 > 0) { w1++; winSum += r1; winN++; }
+                    else { loseSum += Math.abs(r1); loseN++; }
+                }
+                if (i + 5 < b.size()) { double r5 = b.get(i + 5).close / base - 1; n5++; s5 += r5; if (r5 > 0) w5++; }
+                if (i + 10 < b.size()) { double r10 = b.get(i + 10).close / base - 1; n10++; s10 += r10; if (r10 > 0) w10++; }
+
+                // ---- 用户口径：买入价 = 当日开盘（当天买）
+                double buy = b.get(i).open;
+                if (buy > 0 && i + 1 < b.size()) {
+                    r.dayN++;
+                    boolean dayWin = b.get(i).close > buy;
+                    boolean openWin = b.get(i + 1).open > buy;
+                    if (dayWin) r.dayWin++;
+                    r.openN++; if (openWin) r.openWin++;
+                    r.bothN++; if (dayWin && openWin) r.bothWin++;
+                }
+
+                // ---- 执行口径：买入价 = 当日收盘（尾盘真实可成交）
+                double execBuy = b.get(i).close;
+                if (execBuy > 0 && i + HOLD_DAYS < b.size()) {
+                    double tp = execBuy * (1 + TAKE_PROFIT);
+                    double exit = b.get(i + HOLD_DAYS).close;
+                    double hi = 0;
+                    for (int d = 1; d <= HOLD_DAYS; d++) {
+                        KBar x = b.get(i + d);
+                        hi = Math.max(hi, x.high);
+                        if (x.open > tp) { exit = x.open; break; }
+                        if (x.high > tp) { exit = tp; break; }
                     }
-                }
-                if (i + 5 < b.size()) {
-                    double r5 = b.get(i + 5).close / base - 1;
-                    n5++;
-                    s5 += r5;
-                    if (r5 > 0) w5++;
-                }
-                if (i + 10 < b.size()) {
-                    double r10 = b.get(i + 10).close / base - 1;
-                    n10++;
-                    s10 += r10;
-                    if (r10 > 0) w10++;
+                    double net = exit / execBuy - 1 - COST;
+                    r.execN++; if (net > 0) r.execWin++;
+                    r.chanceN++; if (hi > execBuy * (1 + COST)) r.chanceWin++;
+                    r.avgNet += net;
+                    if (net > 0) r.avgWin += net; else r.avgLose += -net;
                 }
             }
         }
 
         r.stocks = okStocks;
         r.signals = sig;
-        r.win1 = w1;
-        r.win5 = w5;
-        r.win10 = w10;
-        r.n1 = n1;
-        r.n5 = n5;
-        r.n10 = n10;
+        r.win1 = w1; r.win5 = w5; r.win10 = w10;
+        r.n1 = n1; r.n5 = n5; r.n10 = n10;
         r.avg1 = n1 > 0 ? s1 / n1 * 100 : 0;
         r.avg5 = n5 > 0 ? s5 / n5 * 100 : 0;
         r.avg10 = n10 > 0 ? s10 / n10 * 100 : 0;
+        if (r.execN > 0) r.avgNet = r.avgNet / r.execN * 100;
+        if (r.execWin > 0) r.avgWin = r.avgWin / r.execWin * 100;
+        if (r.execN - r.execWin > 0) r.avgLose = r.avgLose / (r.execN - r.execWin) * 100;
         r.range = okStocks > 0 ? minDate + " ~ " + maxDate : "-";
 
         StringBuilder sb = new StringBuilder();
@@ -191,21 +230,32 @@ public final class Backtest {
         if (sig == 0) {
             sb.append("区间内没有触发任何信号，无法统计。可以换规则或提高样本数再试。\n");
         } else {
-            sb.append("次日上涨概率：").append(pct(w1, n1))
-                    .append("（").append(w1).append("/").append(n1).append("）\n");
-            sb.append("5 日上涨概率：").append(pct(w5, n5))
-                    .append("（").append(w5).append("/").append(n5).append("）\n");
-            sb.append("10 日上涨概率：").append(pct(w10, n10))
-                    .append("（").append(w10).append("/").append(n10).append("）\n\n");
-            sb.append("平均次日收益：").append(sign(r.avg1)).append("%\n");
-            sb.append("平均 5 日收益：").append(sign(r.avg5)).append("%\n");
-            sb.append("平均 10 日收益：").append(sign(r.avg10)).append("%\n\n");
+            sb.append("— 你的两条要求（形态说明，非买入预测）—\n");
+            sb.append("买入价按当日开盘价。注意：本规则用到了当日收盘信息，属事后统计，"
+                    + "不能当成「当天开盘买入」的预测胜率：\n");
+            sb.append("当日收盘高于买入：").append(pct(r.dayWin, r.dayN)).append("\n");
+            sb.append("次日开盘高于买入：").append(pct(r.openWin, r.openN)).append("\n");
+            sb.append("两条同时满足：").append(pct(r.bothWin, r.bothN)).append("\n\n");
+            sb.append("— 尾盘按收盘价买入 + 执行规则 —\n");
+            sb.append("挂 +0.5% 止盈、最多持 3 日、第 3 日收盘退出、扣 0.1% 成本：\n");
+            sb.append("3 日内给过高于成本的卖出机会：").append(pct(r.chanceWin, r.chanceN)).append("\n");
+            sb.append("扣成本后真正赚钱：").append(pct(r.execWin, r.execN)).append("\n");
+            sb.append("平均净收益：").append(sign(r.avgNet)).append("%")
+                    .append("（均盈 ").append(sign(r.avgWin)).append("% / 均亏 -")
+                    .append(String.format(Locale.US, "%.2f", r.avgLose)).append("%）\n\n");
+            sb.append("— 旧口径对照（信号日收盘 → N 日后收盘）—\n");
+            sb.append("次日上涨概率：").append(pct(w1, n1)).append("（").append(w1).append("/").append(n1).append("）\n");
+            sb.append("5 日上涨概率：").append(pct(w5, n5)).append("（").append(w5).append("/").append(n5).append("）\n");
+            sb.append("10 日上涨概率：").append(pct(w10, n10)).append("（").append(w10).append("/").append(n10).append("）\n");
+            sb.append("平均次日收益：").append(sign(r.avg1)).append("% · 平均 5 日收益：")
+                    .append(sign(r.avg5)).append("%\n");
             sb.append("盈亏比（次日，平均盈利/平均亏损）：")
                     .append(profitLoss(winSum, winN, loseSum, loseN)).append("\n");
         }
-        sb.append("\n读法：这只是该规则在这批股票历史上的统计结果，"
-                + "未扣除交易成本(约 0.1%/次往返)，样本只包含当前仍在交易的股票（有幸存者偏差），"
-                + "所以它不是未来收益的保证，只能用来判断规则本身有没有微弱优势。");
+        sb.append("\n读法：胜率高不等于赚钱。若止盈目标压到接近成本，赚钱次数能到 90% 以上，"
+                + "但少数大亏会吃掉多数小赚，平均净收益仍可能为负。"
+                + "样本只含当前仍在交易的股票（幸存者偏差），且未含滑点与冲击成本，"
+                + "所以这是规则的历史统计，不是未来收益保证。");
         r.text = sb.toString();
         return r;
     }
@@ -256,7 +306,7 @@ public final class Backtest {
                 for (int k = i - 10; k < i; k++) maxClose = Math.max(maxClose, b.get(k).close);
                 return ma5 > ma10 && ma10 > ma20 && cur.close > maxClose && chg < 7;
             }
-            default: { // 温和走强
+            case 3: { // 温和走强
                 if (i < 4) return false;
                 boolean up3 = b.get(i).close > b.get(i - 1).close
                         && b.get(i - 1).close > b.get(i - 2).close
@@ -266,13 +316,29 @@ public final class Backtest {
                 double avg5 = avgVol(b, i - 5, i - 1);
                 return up3 && gain < 15 && avg5 > 0 && cur.volume < avg5 * 1.5;
             }
+            case 4: { // 强势回踩（实测 3 日胜率最高、样本充足）
+                double ma5 = ma(b, i, 5), ma20 = ma(b, i, 20);
+                double dev = ma20 > 0 ? (cur.close / ma20 - 1) * 100 : 0;
+                double avg5 = avgVol(b, i - 5, i - 1);
+                return chg >= -3 && chg <= 2 && ma5 > ma20 && dev > -6
+                        && avg5 > 0 && cur.volume >= avg5 * 0.8 && cur.volume <= avg5 * 2.5;
+            }
+            default: { // 尾盘收阳
+                double body = cur.open > 0 ? (cur.close / cur.open - 1) * 100 : 0;
+                double upper = cur.high > cur.low ? (cur.high - cur.close) / (cur.high - cur.low) : 1;
+                double avg5 = avgVol(b, i - 5, i - 1);
+                return cur.close > cur.open && body >= 1 && upper <= 0.25
+                        && chg >= 1 && chg <= 7
+                        && avg5 > 0 && cur.volume >= avg5 * 0.8 && cur.volume <= avg5 * 2.5;
+            }
         }
     }
 
     private static double ma(List<KBar> b, int i, int n) {
+        int m = Math.min(n, i + 1);
         double s = 0;
-        for (int k = i - n + 1; k <= i; k++) s += b.get(k).close;
-        return s / n;
+        for (int k = i - m + 1; k <= i; k++) s += b.get(k).close;
+        return s / m;
     }
 
     private static double avgVol(List<KBar> b, int from, int to) {

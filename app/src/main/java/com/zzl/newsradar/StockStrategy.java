@@ -16,7 +16,7 @@ import java.util.Set;
 public final class StockStrategy {
 
     public static final String[] NAMES = {
-            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势"};
+            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势", "尾盘确定性"};
 
     public static final String[] DESC = {
             "超大单或主力净流入为正、股价横着不动，资金在悄悄建仓",
@@ -26,7 +26,8 @@ public final class StockStrategy {
             "低市盈率、大市值、走势平稳的",
             "60 日跌幅大、当日出现放量翻红的",
             "细分赛道新闻偏多且该因子历史上确实赚钱，才纳入候选",
-            "日线多头 + 周K/月K 趋势向上、回撤可控，用真实日K 聚合"};
+            "日线多头 + 周K/月K 趋势向上、回撤可控，用真实日K 聚合",
+            "按回测实测「扣成本后净赚比例」最高的两种日K形态选票，并给出可执行方案"};
 
     /** 回测自检发现胜率不达标时收紧候选，避免继续按低效规则推票 */
     private static volatile boolean tighten = false;
@@ -75,6 +76,7 @@ public final class StockStrategy {
             s.newsLine = "";
             s.basis = "";
             s.pulseText = "";
+            s.execLine = "";
             if (trackFilter != null && !trackFilter.isEmpty() && !trackFilter.equals(s.sector)) continue;
             // 快速跳水的票不进候选，避免"刚跳水还被推成机会"
             if (pulse != null && pulse.containsKey(s.code) && pulse.get(s.code).contains("跳水")) continue;
@@ -83,7 +85,7 @@ public final class StockStrategy {
             // 只有补齐成功才让依赖这些字段的策略参与命中，绝不把 0 当作「没资金」误判
             if ((idx == 0 || idx == 2) && !s.full && !s.fundOk) continue;
             if (idx == 5 && !s.full && !s.kOk) continue;
-            if (idx == 7 && !s.kOk) continue;
+            if ((idx == 7 || idx == 8) && !s.kOk) continue;
 
             boolean hit;
             switch (idx) {
@@ -120,6 +122,18 @@ public final class StockStrategy {
                             && s.chgPct < 7 && s.amount > 5e7
                             && (s.pe <= 0 || s.pe < 80);
                     break;
+                case 8: {
+                    // 尾盘确定性：对应回测里「净赚比例」最高的两种形态，全部用真实日K 字段
+                    boolean mild = s.kDayVR >= 0.8 && s.kDayVR <= 2.5;
+                    boolean tail = s.kClose > s.kOpen && s.kBody >= 1 && s.kUpper <= 0.25
+                            && s.chgPct >= 1 && s.chgPct <= 7 && mild;
+                    double dev = s.kMa20 > 0 ? (s.kClose / s.kMa20 - 1) * 100 : -99;
+                    boolean pull = s.chgPct >= -3 && s.chgPct <= 2
+                            && s.kMa5 > s.kMa20 && s.kMa20 > 0 && dev > -6 && mild;
+                    hit = (tail || pull) && s.amount > 5e7 && s.chgPct < 9.5
+                            && (s.pe <= 0 || s.pe < 80);
+                    break;
+                }
                 default:
                     hit = true;
                     break;
@@ -127,7 +141,9 @@ public final class StockStrategy {
             if (!hit) continue;
 
             int base;
-            if (idx == 7) {
+            if (idx == 8) {
+                base = scoreCertain(s);
+            } else if (idx == 7) {
                 base = scoreLong(s);
             } else if (idx == 6) {
                 base = (int) Math.round(50 + s.newsScore * 0.8);
@@ -163,6 +179,8 @@ public final class StockStrategy {
             s.reasons = reasons(s, idx);
             s.advice = advice(s, s.score, idx, news, event, pulseBoost);
             s.basis = basis(s, idx, sig, rep, event);
+            s.execLine = execPlan(s, idx);
+            if (idx == 8) s.basis += " ｜ " + s.execLine;
             out.add(s);
         }
         Collections.sort(out, new Comparator<Stock>() {
@@ -308,6 +326,47 @@ public final class StockStrategy {
         return clamp(48 + raw * 0.8, 5, 96);
     }
 
+    /** 尾盘确定性：按实测「3 日内净赚比例」相关的真实日K 形态打分 */
+    private static int scoreCertain(Stock s) {
+        double raw = 0;
+        if (s.kClose > s.kOpen) raw += 10;
+        else raw -= 6;
+        if (s.kBody >= 2 && s.kBody <= 6) raw += 8;
+        else if (s.kBody >= 1) raw += 4;
+        if (s.kUpper <= 0.12) raw += 10;
+        else if (s.kUpper <= 0.25) raw += 6;
+        else raw -= 6;
+        if (s.kMa5 > s.kMa10 && s.kMa10 > s.kMa20 && s.kMa20 > 0) raw += 12;
+        else if (s.kMa5 > s.kMa20 && s.kMa20 > 0) raw += 6;
+        else raw -= 8;
+        double dev = s.kMa20 > 0 ? (s.kClose / s.kMa20 - 1) * 100 : -99;
+        if (dev > -6 && dev < 12) raw += 8;
+        else if (dev < -12) raw -= 8;
+        if (s.kDayVR >= 0.8 && s.kDayVR <= 2.5) raw += 8;
+        else if (s.kDayVR > 3.5) raw -= 6;
+        if (s.chgPct >= 1 && s.chgPct <= 7) raw += 8;
+        else if (s.chgPct >= -3 && s.chgPct <= 2) raw += 5;
+        else raw -= 6;
+        if (s.amount >= 3e8) raw += 5;
+        if (s.pe > 0 && s.pe <= 40) raw += 4;
+        else if (s.pe > 80) raw -= 5;
+        if (s.turnover > 15) raw -= 5;
+        return clamp(48 + raw * 0.8, 5, 96);
+    }
+
+    /**
+     * 可执行方案：把「买了能不能赚钱」落到具体价格与动作。
+     * 参数来自 Backtest 的实测：+0.5% 止盈胜率最高但均净为负，+2% 止盈单笔盈利更厚；
+     * 加 -1% 止损会降胜率但能砍掉大亏。这里如实写明，不承诺收益。
+     */
+    private static String execPlan(Stock s, int idx) {
+        double buy = s.price;
+        if (buy <= 0) return "";
+        return "执行：尾盘约 " + fmt(buy, 2) + " 买 → 次日挂 "
+                + fmt(buy * 1.02, 2) + "(+2%) 止盈 / " + fmt(buy * 0.99, 2)
+                + "(-1%) 止损 / 最多 3 日；胜率≠收益，历史净赚与均净见回测页";
+    }
+
     private static int score(Stock s, int idx) {
         double raw = 0;
 
@@ -443,6 +502,10 @@ public final class StockStrategy {
         }
         if (idx == 6) sb.append(" · 消息驱动");
         if (idx == 7 && !s.longLine.isEmpty()) sb.append(" ｜ ").append(s.longLine);
+        if (idx == 8) sb.append(" ｜ 日K：实体").append(signed(s.kBody)).append("%")
+                .append(" · 上影").append(fmt(s.kUpper * 100, 0)).append("%")
+                .append(" · MA5/MA20 ").append(s.kMa5 > s.kMa20 ? "多头" : "走平/空头")
+                .append(" · 量能比").append(fmt(s.kDayVR, 2));
         return sb.toString();
     }
 

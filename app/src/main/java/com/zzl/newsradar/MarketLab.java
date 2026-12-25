@@ -44,6 +44,8 @@ public final class MarketLab {
 
     private static final class KInfo {
         double chg60, chgYtd, volRatio, wChg, mChg, mDrawdown, kMa20, kMa60, kVol5;
+        // 最新一根日K 的当日形态，供「尾盘确定性」策略与执行方案使用
+        double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
         int wUpWeeks, mUpMonths;
         long ts;
     }
@@ -176,6 +178,15 @@ public final class MarketLab {
                 s.kMa20 = k.kMa20;
                 s.kMa60 = k.kMa60;
                 s.kVol5 = k.kVol5;
+                s.kOpen = k.kOpen;
+                s.kClose = k.kClose;
+                s.kHigh = k.kHigh;
+                s.kLow = k.kLow;
+                s.kBody = k.kBody;
+                s.kUpper = k.kUpper;
+                s.kMa5 = k.kMa5;
+                s.kMa10 = k.kMa10;
+                s.kDayVR = k.kDayVR;
                 s.kOk = true;
                 s.longLine = "周K 近4周 " + signed(k.wChg) + "% · 连阳 " + k.wUpWeeks + " 周"
                         + " ｜ 月K 近3月 " + signed(k.mChg) + "% · 连阳 " + k.mUpMonths + " 月"
@@ -233,6 +244,16 @@ public final class MarketLab {
         k.volRatio = prev5 > 0 ? b.get(n - 1).volume / (prev5 / Math.max(1, Math.min(5, n - 1))) : 1;
         k.kMa20 = ma(b, n, 20);
         k.kMa60 = ma(b, n, 60);
+        k.kMa5 = ma(b, n, 5);
+        k.kMa10 = ma(b, n, 10);
+        KBar kb = b.get(n - 1);
+        k.kOpen = kb.open;
+        k.kClose = kb.close;
+        k.kHigh = kb.high;
+        k.kLow = kb.low;
+        k.kBody = kb.open > 0 ? (kb.close / kb.open - 1) * 100 : 0;
+        k.kUpper = kb.high > kb.low ? (kb.high - kb.close) / (kb.high - kb.low) : 1;
+        k.kDayVR = k.volRatio;
 
         List<KBar> weeks = aggregate(b, true);
         List<KBar> months = aggregate(b, false);

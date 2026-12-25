@@ -63,6 +63,9 @@ public class Stock {
     public double kMa60;         // 日线 60 日均线
     public double kVol5;         // 近 5 日均量 / 近 20 日均量
     public String longLine = ""; // 周K/月K 依据文字
+    // 最新一根日K 的当日形态（由 MarketLab 用真实日K 补齐，kOk 为真才有效）
+    public double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
+    public String execLine = ""; // 可执行方案：买入价 / 止盈 / 止损 / 历史赚钱概率
 
     public String secid() {
         return market == 1 ? "1." + code : "0." + code;
