@@ -2,6 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
+// 签名口令放在本地 keystore.properties（已被 .gitignore 排除），不写进公开仓库
+def ksProps = new Properties()
+def ksPropsFile = rootProject.file('keystore.properties')
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+} else {
+    throw new GradleException('缺少 keystore.properties（需含 storePassword/keyAlias/keyPassword），该文件不进仓库，请从本地备份恢复')
+}
+
 android {
     namespace 'com.zzl.newsradar'
     compileSdk 36
@@ -17,9 +26,9 @@ android {
     signingConfigs {
         release {
             storeFile file('../keystore/newsradar.jks')
-            storePassword 'newsradar2026'
-            keyAlias 'newsradar'
-            keyPassword 'newsradar2026'
+            storePassword ksProps.getProperty('storePassword')
+            keyAlias ksProps.getProperty('keyAlias')
+            keyPassword ksProps.getProperty('keyPassword')
         }
     }
 
