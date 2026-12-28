@@ -388,24 +388,31 @@ public final class StockStrategy {
 
     /**
      * 可执行方案：把「买了能不能赚钱」落到具体价格与动作。
-     * 参数来自 Backtest 的实测：+0.5% 止盈胜率最高但均净为负，+2% 止盈单笔盈利更厚；
-     * 加 -1% 止损会降胜率但能砍掉大亏。这里如实写明，不承诺收益。
+     * 价位由 TradePlan 用本股真实日K 的 ATR14 / 近20日高低 / MA20 逐只算，
+     * 不再用「尾盘 +2% 止盈 / -1% 止损」这类全市场统一百分比（那不是量化）。
+     * Backtest 的实测结论仍作为背景如实写明，不承诺收益。
      */
     private static String execPlan(Stock s, int idx) {
-        double buy = s.price;
-        if (buy <= 0) return "";
+        if (s.price <= 0) return "";
         if (idx == 9) {
-            double ma5 = s.kMa5 > 0 ? s.kMa5 : buy * 0.98;
-            double ma20 = s.kMa20 > 0 ? s.kMa20 : buy * 0.92;
+            TradePlan.Plan p = TradePlan.plan(s, 1); // 鱼身按波段 10 日量级
+            double ma5 = s.kMa5 > 0 ? s.kMa5 : s.price * 0.98;
+            double ma20 = s.kMa20 > 0 ? s.kMa20 : s.price * 0.92;
             return "吃鱼身：不追单日 >7%，等回踩 MA5 约 " + fmt(ma5, 2) + " 附近进；"
-                    + "跌破 MA20 约 " + fmt(ma20, 2) + " 或 -6% 止损离场，"
+                    + "跌破 MA20 约 " + fmt(ma20, 2) + " 或 " + fmt(p.stop, 2)
+                    + "(-" + fmt(p.stopPct, 1) + "%，按本股 " + p.atrSource + " 算) 止损离场，"
+                    + "目标 " + fmt(p.target, 2) + "(+" + fmt(p.targetPct, 1) + "%，盈亏比 "
+                    + fmt(p.rr, 1) + ":1)；"
                     + "只要「收盘在 MA20 上方 + 回调不破前低」就持有波段；"
                     + "出现乖离 >13%、单日放量加速、周线收阴，按鱼尾处理不接最后一棒。"
                     + "历史鱼身延续率见回测页「鱼身延续」规则，胜率≠收益。";
         }
-        return "执行：尾盘约 " + fmt(buy, 2) + " 买 → 次日挂 "
-                + fmt(buy * 1.02, 2) + "(+2%) 止盈 / " + fmt(buy * 0.99, 2)
-                + "(-1%) 止损 / 最多 3 日；胜率≠收益，历史净赚与均净见回测页";
+        TradePlan.Plan p = TradePlan.plan(s, 0); // 短线 3 日量级
+        return "执行（价位按本股真实日K 波动逐只算）：尾盘约 " + fmt(p.buy, 2)
+                + " 挂回踩单 → " + fmt(p.target, 2) + "(+" + fmt(p.targetPct, 1)
+                + "%) 止盈 / " + fmt(p.stop, 2) + "(-" + fmt(p.stopPct, 1)
+                + "%) 止损 / 最多 3 日；" + p.atrSource + " " + fmt(p.atr, 2)
+                + "%，盈亏比 " + fmt(p.rr, 1) + ":1；胜率≠收益，历史净赚与均净见回测页";
     }
 
     private static int score(Stock s, int idx) {

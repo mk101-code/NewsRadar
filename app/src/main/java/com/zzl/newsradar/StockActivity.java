@@ -1491,9 +1491,9 @@ public class StockActivity extends Activity {
         }
 
         sb.append("\n【怎么提高胜率】\n").append(TrackStore.adviceLine(evals)).append("\n");
-        sb.append("\n买卖点按当前周期给的参考：买点 = 记录价下方 1%，止损 -")
-                .append((int) TrackStore.STOP[cycleIdx]).append("%，目标 +")
-                .append((int) TrackStore.TARGET[cycleIdx]).append("%（点开个股能看到具体价位）。");
+        sb.append("\n买卖点不是全市场统一百分比：按每只票的真实日K 波动（ATR14 / 近20日高低 / MA20）"
+                + "逐只算回踩买点、结构止损与盈亏比目标，周期只给止损上限与目标量级；"
+                + "点开个股能看到具体价位与计算依据。");
         return sb.toString();
     }
 
@@ -1784,9 +1784,6 @@ public class StockActivity extends Activity {
         sub.setLineSpacing(d(3), 1f);
         box.addView(sub);
 
-        double stop = TrackStore.STOP[cycleIdx];
-        double target = TrackStore.TARGET[cycleIdx];
-
         StringBuilder sb = new StringBuilder();
         sb.append("现价　　").append(fmt(s.price)).append("　　").append(sign(s.chgPct)).append("%\n");
         sb.append("量比　　").append(fmt2(s.volRatio)).append("\n");
@@ -1805,12 +1802,7 @@ public class StockActivity extends Activity {
                 .append("（").append(sign1(s.superRatio)).append("%）\n");
         sb.append("60 日涨跌　").append(sign2(s.chg60)).append("%\n");
         sb.append("年初至今　").append(sign2(s.chgYtd)).append("%\n");
-        sb.append("\n【").append(TrackStore.CYCLE_NAMES[cycleIdx]).append("买卖参考】\n");
-        sb.append("买点　　≤ ").append(fmt(s.price * 0.99)).append("（现价下方 1%，别追高）\n");
-        sb.append("止损　　").append(fmt(s.price * (1 - stop / 100)))
-                .append("（-").append((int) stop).append("%）\n");
-        sb.append("目标　　").append(fmt(s.price * (1 + target / 100)))
-                .append("（+").append((int) target).append("%）\n");
+        sb.append(TradePlan.block(s, cycleIdx));
         sb.append("\n【买入依据】\n").append(s.basis.isEmpty() ? s.reasons : s.basis).append("\n");
         if (!s.execLine.isEmpty()) sb.append("\n【可执行方案】\n").append(s.execLine).append("\n");
         sb.append("\n判定依据：").append(s.reasons).append("\n");

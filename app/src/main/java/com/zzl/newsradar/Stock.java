@@ -65,6 +65,11 @@ public class Stock {
     public String longLine = ""; // 周K/月K 依据文字
     // 最新一根日K 的当日形态（由 MarketLab 用真实日K 补齐，kOk 为真才有效）
     public double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
+    /** 逐股真实波动（由 MarketLab 用 250 根日K 算出，kOk 为真才有效），单位 % */
+    public double kAtr14;        // 近 14 日真实波幅 ATR / 收盘价
+    public double kLow20, kHigh20; // 近 20 日最低 / 最高价（结构支撑压力）
+    public double kRange20;      // 近 20 日高低区间幅度 %
+    public double kAmp20;        // 近 20 日平均日振幅 %
     public String execLine = ""; // 可执行方案：买入价 / 止盈 / 止损 / 历史赚钱概率
 
     /** 波段（鱼身）识别：由 MarketLab 用真实日K 序列算出，kOk 为真才有效 */

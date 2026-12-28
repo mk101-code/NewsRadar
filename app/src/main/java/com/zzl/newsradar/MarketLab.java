@@ -49,6 +49,8 @@ public final class MarketLab {
         // 最新一根日K 的当日形态，供「尾盘确定性」策略与执行方案使用
         double kOpen, kClose, kHigh, kLow, kBody, kUpper, kMa5, kMa10, kDayVR;
         int wUpWeeks, mUpMonths;
+        // 逐股真实波动（供买卖点计算）：近14日真实波幅 ATR、近20日高低/振幅
+        double kAtr14, kLow20, kHigh20, kRange20, kAmp20;
         // 波段（鱼身）识别：全部由同一批真实日K 序列算出，不额外联网
         int wvPhase, wvDays, wvWeeks;
         double wvScore, wvRun, wvPos, wvSlope, wvAbove, wvPull, wvVolMatch, wvDev, wvAccel;
@@ -215,6 +217,11 @@ public final class MarketLab {
                 s.kMa5 = k.kMa5;
                 s.kMa10 = k.kMa10;
                 s.kDayVR = k.kDayVR;
+                s.kAtr14 = k.kAtr14;
+                s.kLow20 = k.kLow20;
+                s.kHigh20 = k.kHigh20;
+                s.kRange20 = k.kRange20;
+                s.kAmp20 = k.kAmp20;
                 s.wvPhase = k.wvPhase;
                 s.wvScore = k.wvScore;
                 s.wvRun = k.wvRun;
@@ -306,8 +313,45 @@ public final class MarketLab {
         double hi = 0;
         for (int i = Math.max(0, mn - 12); i < mn; i++) hi = Math.max(hi, months.get(i).high);
         k.mDrawdown = hi > 0 ? (last / hi - 1) * 100 : 0;
+        computeVol(k, b, n);
         computeWave(k, b, n);
         return k;
+    }
+
+    /**
+     * 逐股真实波动：用 fetchK 已取到的 250 根日K 算 ATR14、近20日高低与平均振幅。
+     * 单位统一为「占收盘价的百分比」，供 TradePlan 给每只票单独定买卖点，
+     * 不再用全市场统一的固定百分比。不额外联网、不用未来数据。
+     */
+    private static void computeVol(KInfo k, List<KBar> b, int n) {
+        int from = Math.max(1, n - 14);
+        double sum = 0;
+        int cnt = 0;
+        for (int i = from; i < n; i++) {
+            KBar cur = b.get(i), prev = b.get(i - 1);
+            double tr = Math.max(cur.high - cur.low,
+                    Math.max(Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close)));
+            if (tr > 0 && cur.close > 0) {
+                sum += tr / cur.close * 100;
+                cnt++;
+            }
+        }
+        k.kAtr14 = cnt > 0 ? sum / cnt : 0;
+        double lo = Double.MAX_VALUE, hi = 0, amp = 0;
+        int c = 0;
+        for (int i = Math.max(0, n - 20); i < n; i++) {
+            KBar x = b.get(i);
+            if (x.low > 0) {
+                lo = Math.min(lo, x.low);
+                hi = Math.max(hi, x.high);
+                amp += (x.high - x.low) / x.low * 100;
+                c++;
+            }
+        }
+        k.kLow20 = lo == Double.MAX_VALUE ? 0 : lo;
+        k.kHigh20 = hi;
+        k.kAmp20 = c > 0 ? amp / c : 0;
+        k.kRange20 = (c > 0 && k.kLow20 > 0) ? (hi - lo) / k.kLow20 * 100 : 0;
     }
 
     /**

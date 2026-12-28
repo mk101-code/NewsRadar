@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "2.9";
-    private static final int BUILD = 20;
+    private static final String VERSION = "3.0";
+    private static final int BUILD = 21;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,12 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v2.9  build " + BUILD));
+        s4.addView(logTitle("v3.0  build " + BUILD));
+        s4.addView(logBody("· 修复「3 日短线买卖点全市场一个样」：原先是买点=现价下方 1%、止损 -3%、目标 +5% 的固定模板，不是量化。现改为按每只票的真实日K 波动逐只算，同周期不同票数值不同，详情页给【计算依据】\n"
+                + "· 新增 TradePlan：用近14日真实波幅 ATR14、近20日最高/最低、MA5/MA20、20日平均振幅（由 250 根真实日K 算出），回踩买点=0.35×波动并贴 MA5 支撑，止损=1.3×波动且不破近20日低/MA20，目标按 2:1 盈亏比并贴前高压力；周期只给止损上限与目标量级\n"
+                + "· 第 9/10 策略的可执行方案里固定 +2% 止盈 / -1% 止损 / -6% 离场也改为按本股 ATR 生成；复盘页不再写「下方 1%、-3%、+5%」\n"
+                + "· 如实说明：这是波动率自适应规则计算，不是预测模型，也不是毫秒级量化；限价挂单不保证成交、不承诺收益。Backtest 实测结论不变（3 日内给过机会约 91.6%、净赚约 86%、均净为负），没有为改买卖点虚增胜率"));
+        s4.addView(logTitle("v2.9  build 20"));
         s4.addView(logBody("· 新增「波段鱼身」识别：用真实日K 序列判断一只票处在鱼头（趋势未确立）/ 鱼身（持续主升段）/ 鱼尾（赶顶衰竭）/ 无明显波段，依据 MA20 斜率、距阶段低点涨幅与已走天数、近20日在 MA20 上方占比、10日回撤、涨放量跌缩量、乖离与短期加速、周线连阳算出 0~100 持续度\n"
                 + "· 新增第 10 个选股策略「波段鱼身」：只吃已确立且未赶顶的中段，买入依据写明鱼身第几日/持续度/回撤，执行方案给「回踩 MA5 进、破 MA20 或 -6% 离场、不追单日 >7%、出现乖离>13% 或放量加速按鱼尾处理」\n"
                 + "· 新增板块级「持续波段」提示与榜单：按细分赛道汇总鱼身只数/占比/平均持续度/代表股，≥3 只鱼身且占日K覆盖 ≥30% 判为板块级持续行情（类似机器人那种整条赛道一起走），点赛道可直接切到该赛道的鱼身股；所有策略下列表卡片都对鱼身股标「鱼身」、鱼尾股标「鱼尾慎入」\n"
