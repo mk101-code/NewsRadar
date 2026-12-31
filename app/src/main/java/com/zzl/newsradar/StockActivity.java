@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit;
 public class StockActivity extends Activity {
 
     private static final int PAGE_LIST = 0;
-    private static final int PAGE_TEST = 1;
+    private static final int PAGE_LIVE = 1;
     private static final int PAGE_REVIEW = 2;
 
     private final List<Stock> all = new ArrayList<>();
@@ -65,8 +65,8 @@ public class StockActivity extends Activity {
     private ListView list;
     private Adapter adapter;
     private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvWave, tvPhase, tvReview, tvResult, tvNews;
-    private TextView navSel, navTest, navRev;
-    private View pageList, pageTest, pageReview;
+    private TextView navSel, navLive, navRev;
+    private View pageList, pageLive, pageReview;
     private LinearLayout trackBoxRef, parentBoxRef;
     private View newsRow;
     private NewsSignal.Signal signal = new NewsSignal.Signal();
@@ -97,6 +97,13 @@ public class StockActivity extends Activity {
     private LinearLayout focusBox;
     private final List<WaveLab.Band> bands = new ArrayList<>();
     private long lastUpdate = 0;
+
+    // ---------------- 实时短线买点页 ----------------
+    private boolean liveOn = false;
+    private boolean liveRunning = false;
+    private LiveSignal.Result liveResult = null;
+    private TextView tvLiveStatus, tvLiveSwitch;
+    private LinearLayout liveBox;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -137,6 +144,12 @@ public class StockActivity extends Activity {
         ui.removeCallbacks(pulseTask);
         if (auto) ui.postDelayed(autoTask, AUTO_INTERVAL);
         if (pulseOn) ui.postDelayed(pulseTask, Pulse.INTERVAL_MS);
+        if (liveOn && page == PAGE_LIVE) {
+            ui.removeCallbacks(liveTask);
+            ui.removeCallbacks(liveClock);
+            ui.postDelayed(liveTask, 800L);
+            ui.postDelayed(liveClock, 1000L);
+        }
     }
 
     @Override
@@ -144,7 +157,29 @@ public class StockActivity extends Activity {
         super.onPause();
         ui.removeCallbacks(autoTask);
         ui.removeCallbacks(pulseTask);
+        ui.removeCallbacks(liveTask);
+        ui.removeCallbacks(liveClock);
     }
+
+    /** 实时页：10 秒一帧轻量快照 + 本地差分，只在实时页与交易时段运行 */
+    private final Runnable liveTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!liveOn) return;
+            if (page == PAGE_LIVE && !liveRunning && Util.isTradingTime()) runLive();
+            ui.postDelayed(this, LiveSignal.INTERVAL_MS);
+        }
+    };
+
+    /** 倒计时每秒刷新一次，纯本地，不联网 */
+    private final Runnable liveClock = new Runnable() {
+        @Override
+        public void run() {
+            if (!liveOn || page != PAGE_LIVE) return;
+            renderLiveClock();
+            ui.postDelayed(this, 1000L);
+        }
+    };
 
     // ---------------------------------------------------------------- UI
 
@@ -228,10 +263,8 @@ public class StockActivity extends Activity {
 
         tvWin = Ui.tv(this, "", 10.5f, 0xFF6E7C92, false);
         tvWin.setPadding(d(16), 0, d(16), d(8));
-        tvWin.setOnClickListener(v -> {
-            switchPage(PAGE_TEST);
-            if (!all.isEmpty() && !backtesting) startBacktest();  // 点参照胜率直接开始回测，少点一次
-        });
+        tvWin.setOnClickListener(v -> switchPage(PAGE_LIVE));
+        tvWin.setText("实时买点页 › 3 分钟窗口，错过自动消失");
         root.addView(tvWin);
 
         // 板块级持续波段（鱼身）提示：点开看赛道榜，可直接切到该赛道吃鱼身
@@ -254,12 +287,12 @@ public class StockActivity extends Activity {
         content.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         pageList = buildListPage();
-        pageTest = buildTestPage();
+        pageLive = buildLivePage();
         pageReview = buildReviewPage();
         content.addView(pageList);
-        content.addView(pageTest);
+        content.addView(pageLive);
         content.addView(pageReview);
-        pageTest.setVisibility(View.GONE);
+        pageLive.setVisibility(View.GONE);
         pageReview.setVisibility(View.GONE);
         root.addView(content);
 
@@ -267,13 +300,13 @@ public class StockActivity extends Activity {
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(0xFF10141C);
         navSel = navItem("筛选");
-        navTest = navItem("回测");
+        navLive = navItem("实时");
         navRev = navItem("复盘");
         nav.addView(navSel, new LinearLayout.LayoutParams(0, d(50), 1f));
-        nav.addView(navTest, new LinearLayout.LayoutParams(0, d(50), 1f));
+        nav.addView(navLive, new LinearLayout.LayoutParams(0, d(50), 1f));
         nav.addView(navRev, new LinearLayout.LayoutParams(0, d(50), 1f));
         navSel.setOnClickListener(v -> switchPage(PAGE_LIST));
-        navTest.setOnClickListener(v -> switchPage(PAGE_TEST));
+        navLive.setOnClickListener(v -> switchPage(PAGE_LIVE));
         navRev.setOnClickListener(v -> switchPage(PAGE_REVIEW));
         root.addView(Ui.line(this, Ui.LINE));
         root.addView(nav);
@@ -455,90 +488,187 @@ public class StockActivity extends Activity {
         return pageBox;
     }
 
-    private View buildTestPage() {
+    /** 「实时」页：3 分钟短线买点窗口，10 秒一帧持续更新，错过买点自动消失 */
+    private View buildLivePage() {
         LinearLayout pageBox = new LinearLayout(this);
         pageBox.setOrientation(LinearLayout.VERTICAL);
         pageBox.setPadding(d(16), 0, d(16), d(12));
 
-        TextView intro = Ui.tv(this, "一次拉日 K 同时评估七条规则，自动切到「扣成本后最赚钱」的那条。\n"
-                + "口径：当天买入价 → 当日收盘 / 次日开盘；尾盘按收盘价买入 → +0.5% 止盈、最多持 3 日。\n"
-                + "目标净赚 90% 且平均净收益为正；不达标会弹汇报、自动收紧候选并给出改进提示。", 11f, Ui.DIM, false);
+        TextView intro = Ui.tv(this, LiveSignal.INTRO, 11f, Ui.DIM, false);
         intro.setLineSpacing(d(4), 1f);
-        intro.setPadding(0, 0, 0, d(10));
+        intro.setPadding(0, d(10), 0, d(8));
         pageBox.addView(intro);
 
-        LinearLayout ruleRow = new LinearLayout(this);
-        ruleRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < Backtest.RULES.length; i++) {
-            final int idx = i;
-            TextView c = Ui.chip(this, Backtest.RULES[i],
-                    i == 0 ? Ui.ACCENT : Ui.SUB, i == 0 ? 0xFF17243B : Ui.CARD, 12f);
-            c.setPadding(d(11), d(7), d(11), d(7));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = d(6);
-            c.setLayoutParams(lp);
-            c.setOnClickListener(v -> {
-                ruleIdx = idx;
-                styleRules();
-            });
-            ruleChips.add(c);
-            ruleRow.addView(c);
-        }
-        HorizontalScrollView hs1 = new HorizontalScrollView(this);
-        hs1.setHorizontalScrollBarEnabled(false);
-        hs1.addView(ruleRow);
-        pageBox.addView(hs1);
-
-        LinearLayout sizeRow = new LinearLayout(this);
-        sizeRow.setOrientation(LinearLayout.HORIZONTAL);
-        sizeRow.setPadding(0, d(8), 0, d(4));
-        TextView lbl = Ui.tv(this, "样本股票数", 12f, Ui.DIM, false);
-        lbl.setPadding(0, d(8), d(10), 0);
-        sizeRow.addView(lbl);
-        int[] sizes = {20, 40, 60};
-        for (int i = 0; i < sizes.length; i++) {
-            final int n = sizes[i];
-            TextView c = Ui.chip(this, n + " 只", n == sampleSize ? Ui.ACCENT : Ui.SUB,
-                    n == sampleSize ? 0xFF17243B : Ui.CARD, 12f);
-            c.setPadding(d(10), d(6), d(10), d(6));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = d(6);
-            c.setLayoutParams(lp);
-            c.setOnClickListener(v -> {
-                sampleSize = n;
-                styleSizes();
-            });
-            sizeChips.add(c);
-            sizeRow.addView(c);
-        }
-        pageBox.addView(sizeRow);
-
-        TextView run = Ui.tv(this, "自检并回测", 14f, 0xFF0B0E14, true);
-        run.setBackground(Ui.round(Ui.ACCENT, 10f, this));
-        run.setGravity(Gravity.CENTER);
-        run.setPadding(0, d(11), 0, d(11));
-        run.setOnClickListener(v -> startBacktest());
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = d(6);
-        pageBox.addView(run, rlp);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        tvLiveStatus = Ui.tv(this, "实时未启动 · 进入本页自动开始", 11f, Ui.GOOD, false);
+        head.addView(tvLiveStatus, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvLiveSwitch = Ui.chip(this, "实时 开", Ui.ACCENT, 0xFF17243B, 10f);
+        tvLiveSwitch.setPadding(d(10), d(5), d(10), d(5));
+        tvLiveSwitch.setOnClickListener(v -> toggleLive());
+        head.addView(tvLiveSwitch);
+        TextView once = Ui.chip(this, "刷一帧", Ui.SUB, Ui.CARD, 10f);
+        once.setPadding(d(10), d(5), d(10), d(5));
+        once.setOnClickListener(v -> runLive());
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.leftMargin = d(6);
+        head.addView(once, olp);
+        pageBox.addView(head);
 
         ScrollView sc = new ScrollView(this);
         sc.setVerticalScrollBarEnabled(false);
-        tvResult = Ui.tv(this, "点「自检并回测」：一次拉日 K 评全部七条规则，自动换到净赚最高的一条。\n\n"
-                + "胜率高不等于赚钱：把止盈压到接近成本，赚钱次数能到 90% 以上，"
-                + "但少数大亏会吃掉多数小赚，所以汇报里同时给「平均净收益」。\n\n"
-                + "回测用的是日 K 线量价规则，和「筛选」页实时评分不是同一套定义，"
-                + "它的胜率不能给实时候选背书。", 12f, 0xFFC3CBD9, false);
-        tvResult.setLineSpacing(d(6), 1f);
-        tvResult.setTextIsSelectable(true);
-        tvResult.setPadding(0, d(14), 0, d(10));
-        sc.addView(tvResult);
+        liveBox = new LinearLayout(this);
+        liveBox.setOrientation(LinearLayout.VERTICAL);
+        sc.addView(liveBox);
         pageBox.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return pageBox;
+    }
+
+    private View liveCard(final LiveSignal.Pick pk, long now) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.round(Ui.CARD, 12f, this));
+        card.setPadding(d(12), d(10), d(12), d(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = d(8);
+        card.setLayoutParams(lp);
+        card.setTag("live_card:" + pk.code);
+
+        TextView t = Ui.tv(this, pk.name + "  " + pk.code + "   " + pk.kind
+                + " · " + (int) pk.score + "分", 13f, Ui.TEXT, true);
+        card.addView(t);
+        TextView p = Ui.tv(this, "现价 " + fmt(pk.price) + "（" + sign(pk.chgPct) + "%）"
+                + " · 买点 " + fmt(pk.buy) + " · 目标 " + pk.goal, 11.5f, Ui.UP, false);
+        p.setPadding(0, d(4), 0, 0);
+        card.addView(p);
+        TextView b = Ui.tv(this, pk.basis, 10.5f, Ui.BODY, false);
+        b.setLineSpacing(d(3), 1f);
+        b.setPadding(0, d(5), 0, 0);
+        card.addView(b);
+        TextView left = Ui.tv(this, "窗口剩余 " + pk.leftText(now) + " · 点看近30日K线 ›",
+                10.5f, 0xFFE8B96A, false);
+        left.setPadding(0, d(6), 0, 0);
+        left.setTag("live_left:" + pk.code);
+        card.addView(left);
+        card.setOnClickListener(v -> {
+            if (pk.stock != null) showDetail(pk.stock);
+        });
+        return card;
+    }
+
+    /** 一次实时帧：轻量活跃榜快照 → 差分打分 → 输出在窗候选 */
+    private void runLive() {
+        if (liveRunning) return;
+        if (!Util.isNetworkAvailable(this)) {
+            if (tvLiveStatus != null) tvLiveStatus.setText("无网络连接 · 保留上一帧快照，联网后点「刷一帧」");
+            return;
+        }
+        liveRunning = true;
+        if (tvLiveStatus != null) tvLiveStatus.setText("正在拉实时快照…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Stock> snap = StockApi.fetchPulse();
+                final LiveSignal.Result r = LiveSignal.tick(snap);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        liveRunning = false;
+                        liveResult = r;
+                        renderLive(r);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void renderLive(LiveSignal.Result r) {
+        if (tvLiveStatus != null) {
+            String src = StockApi.lastPulseSource.isEmpty() ? "-" : StockApi.lastPulseSource;
+            tvLiveStatus.setText(r.brief() + " · 源 " + src
+                    + (Util.isTradingTime() ? "" : "\n非交易时段：暂停自动轮询，可点「刷一帧」看最新快照"));
+        }
+        if (liveBox == null) return;
+        liveBox.removeAllViews();
+        if (r.picks.isEmpty()) {
+            TextView e = Ui.tv(this, "当前窗口内没有命中的短线买点。\n\n"
+                    + "10 秒一帧持续扫描活跃榜；只有命中「抢板 / 加速拉升 / 资金抢筹 / 放量突破」"
+                    + "四类量化条件才出现，每只票只活 3 分钟，过期或已封板立即消失，不会留旧票充数。",
+                    12f, Ui.DIM, false);
+            e.setLineSpacing(d(5), 1f);
+            e.setPadding(0, d(14), 0, d(10));
+            liveBox.addView(e);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (LiveSignal.Pick pk : r.picks) liveBox.addView(liveCard(pk, now));
+    }
+
+    /** 本地时钟：每秒刷倒计时并按 TTL 把过期卡片直接移除（不等下一帧网络） */
+    private void renderLiveClock() {
+        if (liveResult == null || liveBox == null) return;
+        long now = System.currentTimeMillis();
+        Map<String, LiveSignal.Pick> map = new HashMap<>();
+        for (LiveSignal.Pick pk : liveResult.picks) map.put(pk.code, pk);
+        for (int i = liveBox.getChildCount() - 1; i >= 0; i--) {
+            View card = liveBox.getChildAt(i);
+            Object ct = card.getTag();
+            if (!(ct instanceof String) || !((String) ct).startsWith("live_card:")) continue;
+            String code = ((String) ct).substring("live_card:".length());
+            LiveSignal.Pick pk = map.get(code);
+            if (pk == null || pk.leftMs(now) <= 0) {
+                liveBox.removeViewAt(i);   // 错过买点就消失
+                continue;
+            }
+            View v = card.findViewWithTag("live_left:" + code);
+            if (v instanceof TextView) {
+                ((TextView) v).setText("窗口剩余 " + pk.leftText(now) + " · 点看近30日K线 ›");
+            }
+        }
+        if (liveBox.getChildCount() == 0 && liveResult != null && !liveResult.picks.isEmpty()) {
+            TextView e = Ui.tv(this, "本轮买点窗口已全部过期，等待下一帧扫描…", 12f, Ui.DIM, false);
+            e.setPadding(0, d(14), 0, d(10));
+            liveBox.addView(e);
+        }
+    }
+
+    private void startLive() {
+        if (liveOn) return;
+        liveOn = true;
+        LiveSignal.clear();
+        liveResult = null;
+        if (tvLiveSwitch != null) {
+            tvLiveSwitch.setText("实时 开");
+            tvLiveSwitch.setTextColor(Ui.ACCENT);
+            tvLiveSwitch.setBackground(Ui.round(0xFF17243B, 12f, this));
+        }
+        ui.removeCallbacks(liveTask);
+        ui.removeCallbacks(liveClock);
+        ui.postDelayed(liveTask, 500L);
+        ui.postDelayed(liveClock, 1000L);
+        runLive();   // 进页立刻来一帧，收盘后也能看最近一次真实快照
+    }
+
+    private void stopLive() {
+        liveOn = false;
+        ui.removeCallbacks(liveTask);
+        ui.removeCallbacks(liveClock);
+        if (tvLiveSwitch != null) {
+            tvLiveSwitch.setText("实时 关");
+            tvLiveSwitch.setTextColor(Ui.SUB);
+            tvLiveSwitch.setBackground(Ui.round(Ui.CARD, 12f, this));
+        }
+    }
+
+    private void toggleLive() {
+        if (liveOn) stopLive();
+        else startLive();
     }
 
     private View buildReviewPage() {
@@ -1062,13 +1192,13 @@ public class StockActivity extends Activity {
     private void switchPage(int p) {
         page = p;
         pageList.setVisibility(p == PAGE_LIST ? View.VISIBLE : View.GONE);
-        pageTest.setVisibility(p == PAGE_TEST ? View.VISIBLE : View.GONE);
+        pageLive.setVisibility(p == PAGE_LIVE ? View.VISIBLE : View.GONE);
         pageReview.setVisibility(p == PAGE_REVIEW ? View.VISIBLE : View.GONE);
         navSel.setTextColor(p == PAGE_LIST ? Ui.ACCENT : Ui.SUB);
-        navTest.setTextColor(p == PAGE_TEST ? Ui.ACCENT : Ui.SUB);
+        navLive.setTextColor(p == PAGE_LIVE ? Ui.ACCENT : Ui.SUB);
         navRev.setTextColor(p == PAGE_REVIEW ? Ui.ACCENT : Ui.SUB);
         navSel.setTypeface(null, p == PAGE_LIST ? Typeface.BOLD : Typeface.NORMAL);
-        navTest.setTypeface(null, p == PAGE_TEST ? Typeface.BOLD : Typeface.NORMAL);
+        navLive.setTypeface(null, p == PAGE_LIVE ? Typeface.BOLD : Typeface.NORMAL);
         navRev.setTypeface(null, p == PAGE_REVIEW ? Typeface.BOLD : Typeface.NORMAL);
         // 回测/复盘页不需要行情刷新与胜率提示，隐藏后页面更干净
         boolean onList = p == PAGE_LIST;
@@ -1078,6 +1208,8 @@ public class StockActivity extends Activity {
         if (tvWave != null) tvWave.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (tvPhase != null) tvPhase.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (newsRow != null) newsRow.setVisibility(onList ? View.VISIBLE : View.GONE);
+        if (p == PAGE_LIVE) startLive();
+        else stopLive();
         if (p == PAGE_REVIEW) {
             renderReview();
             renderFocus(false);
@@ -1144,7 +1276,6 @@ public class StockActivity extends Activity {
                         // 每天首次进入自动检验一次，保证"量化那个"真的参与打分
                         String day = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
                         if (!day.equals(report.day)) startVerify();
-                        autoSelfCheck();
                     }
                 });
             }
@@ -1893,6 +2024,12 @@ public class StockActivity extends Activity {
         sub.setLineSpacing(d(3), 1f);
         box.addView(sub);
 
+        // 点开个股即自动拉真实日K 并画出近 30 日 K 线，不用再点第二下
+        box.addView(KLineDialog.block(this, s.name + "  " + s.code, s.secid()),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+
         StringBuilder sb = new StringBuilder();
         sb.append("现价　　").append(fmt(s.price)).append("　　").append(sign(s.chgPct)).append("%\n");
         sb.append("量比　　").append(fmt2(s.volRatio)).append("\n");
@@ -1940,7 +2077,7 @@ public class StockActivity extends Activity {
         body.setTextIsSelectable(true);
         ScrollView sc = new ScrollView(this);
         sc.addView(body);
-        int hh = getResources().getDisplayMetrics().heightPixels * 42 / 100;
+        int hh = getResources().getDisplayMetrics().heightPixels * 25 / 100;
         box.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, hh));
 

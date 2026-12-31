@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "3.1";
-    private static final int BUILD = 22;
+    private static final String VERSION = "3.2";
+    private static final int BUILD = 23;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -208,9 +208,10 @@ public class SettingsActivity extends Activity {
         row(s3, "行情来源", "东方财富 / 新浪财经全市场、腾讯·新浪日K、新浪板块 ETF 快照与日K");
         row(s3, "分类方式", "板块→细分赛道本地词典 + 关键词规则，不上传数据");
         TextView dis = Ui.tv(this, "本应用只做公开新闻的聚合与方向性提示,不提供交易建议,"
-                + "不构成投资建议。选股页的评分与回测胜率都是本地规则的历史统计,"
+                + "不构成投资建议。选股评分、实时买点与历史回测都是本地规则对公开快照的统计与差分,"
                 + "不代表未来收益;行情为公开快照(约 3~6 秒刷新),App 侧最快为 10 秒级捕捉,"
-                + "不是交易所毫秒级行情,也不提供交易建议。交易前请自行到券商客户端核对。"
+                + "实时页 3 分钟买点窗口会过期消失,不是交易所毫秒级行情,不保证成交、封板或大涨,"
+                + "也不提供交易建议。交易前请自行到券商客户端核对。"
                 + "新闻版权归原媒体所有,点击卡片可跳转原文。", 11f, Ui.DIM, false);
         dis.setLineSpacing(d(4), 1f);
         dis.setPadding(0, d(10), 0, 0);
@@ -220,7 +221,13 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v3.1  build " + BUILD));
+        s4.addView(logTitle("v3.2  build " + BUILD));
+        s4.addView(logBody("· 选股页「回测」页签整体替换为「实时」页：不再有 90% 自检汇报、不再弹未达标弹窗、不再自动收紧候选。参照胜率入口也改成实时页跳转；Backtest / SelfCheck 源码保留但不再有 UI 入口\n"
+                + "· 新增 LiveSignal 实时短线买点内核：10 秒拉一次真实活跃榜快照（东财涨幅榜/主力榜，整源备用新浪），与上一帧差算出涨速、主力净占比变化、量比、距涨停幅度、成交额，按「抢板 / 加速拉升 / 资金抢筹 / 放量突破」四类硬条件 + 固定阈值打分，给买点、封板目标价或 +3% 大涨目标与完整计算依据\n"
+                + "· 每个买点只活 3 分钟：倒计时归零或已封板立即消失，后续轮询只刷新行情不续命；每帧最多新出 12 只、同时在窗 40 只，按分数择优、超额如实记「挤出」，不把整张涨幅榜搬过来。备用源缺量比/主力/成交额时收紧涨速门槛并标注置信度低、分数封顶 72\n"
+                + "· 全部个股点开即自动出现近 30 日 K 线：把连板梯队的 K 线弹窗抽成公共 KLineDialog，筛选列表、实时页候选、波段阶段分类、连板梯队共用同一组件；蜡烛 + MA5/MA10 + 量能 + 最新一日 OHLC，真实日K 多源回退\n"
+                + "· 如实边界：公开行情是秒级快照，App 侧 10 秒轮询 + 本地差分，不是交易所毫秒级 Level-2；这是动量/资金规则不是预测，不保证成交、封板或大涨；非交易时段暂停自动轮询、保留最后一帧，可点「刷一帧」"));
+        s4.addView(logTitle("v3.1  build 22"));
         s4.addView(logBody("· 更快发现鱼身：旧口径要等 MA20 斜率 >1%、距低点涨 ≥12%、已走 ≥8 日才确认，属于右侧确认必然滞后。新增 WavePhase 领先信号（MA5 上穿 MA10 / 近3日创20日新高 / MA20 刚抬头 / 连续站稳 MA20 / 温和放量 / 涨幅未赶顶），在鱼身正式确认前报「早鱼身·启动」，并回溯最近 30 个交易日算出「比鱼身确认提前几日」的真实提前量\n"
                 + "· 鱼头 / 鱼身 / 鱼尾 / 早鱼身分成 4 个互斥组，单独列进选股页「波段阶段分类」弹窗：分组 chips 切换、按启动日数或持续度排序、点任一行看个股详情；列表卡片与详情弹窗同步标注阶段\n"
                 + "· 新增第 11 个选股策略「早鱼身·抢先」：只收领先信号已出现、鱼身未确认、未赶顶的票，按「启动第几日」优先排序，执行方案给「小仓试、跌回 MA20 连续 2 日视为启动失败、确认鱼身再加」\n"
