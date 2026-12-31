@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Backtest {
 
-    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强", "强势回踩", "尾盘收阳", "鱼身延续"};
+    public static final String[] RULES = {"放量突破", "超跌反弹", "均线多头", "温和走强", "强势回踩", "尾盘收阳", "鱼身延续", "鱼身启动"};
 
     public static final String[] RULE_DESC = {
             "收盘创 20 日新高 + 成交量放大到 5 日均量 1.8 倍 + 当日涨幅 1%~9%",
@@ -32,7 +32,8 @@ public final class Backtest {
             "连续 3 日上涨 + 累计涨幅小于 15% + 成交量未明显放大",
             "当日涨幅 -3%~2% + MA5>MA20 + 未跌破 MA20 6% + 量能温和（回踩不破位）",
             "当日收阳且实体≥1% + 上影≤25% + 涨幅 1%~7% + 量能温和（尾盘收在高位）",
-            "持续波段主升段：MA20>MA60 且上行 + 距 60 日低点涨 12%~75% + 近 20 日多数收在 MA20 上方 + 乖离/加速/量能未赶顶"
+            "持续波段主升段：MA20>MA60 且上行 + 距 60 日低点涨 12%~75% + 近 20 日多数收在 MA20 上方 + 乖离/加速/量能未赶顶",
+            "早鱼身启动（领先口径）：MA20 刚抬头且已多头 + MA5 金叉或近3日创20日新高 + 站稳 MA20 ≥2日 + 温和放量 + 涨幅未赶顶；在鱼身确认之前介入"
     };
 
     /** 执行规则参数：全部来自真实日 K 网格实测，写死保证可复核 */
@@ -89,6 +90,7 @@ public final class Backtest {
             case 7: return 2;           // 长线趋势 → 均线多头
             case 8: return 5;           // 尾盘确定性 → 尾盘收阳
             case 9: return 6;           // 波段鱼身 → 鱼身延续
+            case 10: return 7;          // 早鱼身·抢先 → 鱼身启动（提前介入的真实代价）
             default: return 3;          // 综合评分 / 消息驱动 → 温和走强
         }
     }
@@ -359,6 +361,9 @@ public final class Backtest {
                 return ma20 > ma60 && ma60 > 0 && slope > 1.0
                         && run >= 12 && run <= 75 && above >= 11 && pos >= 0.45
                         && dev < 13 && accel < 16 && volMatch <= 2.6 && chg < 8;
+            }
+            case 7: { // 鱼身启动：WavePhase 只用前 i+1 根日K 判定，无未来函数
+                return WavePhase.hitEarly(b, i);
             }
             default:
                 return false;

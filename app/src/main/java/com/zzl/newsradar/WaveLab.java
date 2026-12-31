@@ -150,6 +150,101 @@ public final class WaveLab {
                 + "不要把 3 日止盈口径的净赚比例当成鱼身胜率，也不要把板块持续行情误解为预测。";
     }
 
+    /**
+     * 波段阶段分类：把鱼头 / 鱼身 / 鱼尾，以及更早的「早鱼身·启动」分开成 4 组。
+     * 只收已补齐真实日K 的个股（kOk）；组与组互斥，一只票只进一组。
+     */
+    public static final class Group {
+        public final int stage;
+        public final String name;
+        public final List<Stock> items = new ArrayList<>();
+        public final String intro;
+
+        Group(int st, String nm, String it) { stage = st; name = nm; intro = it; }
+
+        public String countLine() { return name + " " + items.size() + " 只"; }
+    }
+
+    public static List<Group> phaseGroups(List<Stock> all) {
+        List<Group> gs = new ArrayList<>();
+        gs.add(new Group(WavePhase.ST_EARLY, "早鱼身·启动",
+                "领先信号已出现、旧口径鱼身还没确认：MA5 金叉/20日新高、MA20 刚抬头、站稳 MA20、温和放量。"
+                        + "按「领先信号分 + 启动第几日」排序，越早越靠前；这是提前观察，不是预测。"));
+        gs.add(new Group(WavePhase.ST_HEAD, "鱼头·刚启动",
+                "趋势刚起来但还没触发领先信号，也不满足鱼身确认；按持续度排序，只作观察。"));
+        gs.add(new Group(WavePhase.ST_BODY, "鱼身·主升段",
+                "旧口径确认的持续波段：MA20 上行、涨 12%~75%、走 8~60 日、多数收在 MA20 上方、未赶顶。按持续度排序。"));
+        gs.add(new Group(WavePhase.ST_TAIL, "鱼尾·赶顶/衰竭",
+                "乖离 >16%、3 日加速 >20%、量能 >3 倍或快速大涨，按乖离排在最前作风险提示，不推荐进场。"));
+        if (all == null) return gs;
+        for (Stock s : all) {
+            if (!s.kOk) continue;
+            for (Group g : gs) if (g.stage == s.wvStage) { g.items.add(s); break; }
+        }
+        for (final Group g : gs) {
+            Collections.sort(g.items, new Comparator<Stock>() {
+                @Override
+                public int compare(Stock a, Stock c) {
+                    switch (g.stage) {
+                        case WavePhase.ST_EARLY:
+                            // 越早启动越前：先看启动日数，再看领先信号分
+                            if (a.wvEarlyDays != c.wvEarlyDays) return a.wvEarlyDays - c.wvEarlyDays;
+                            return Double.compare(c.wvEarly, a.wvEarly);
+                        case WavePhase.ST_TAIL:
+                            return Double.compare(c.wvDev, a.wvDev);
+                        default:
+                            return Double.compare(c.wvScore, a.wvScore);
+                    }
+                }
+            });
+        }
+        return gs;
+    }
+
+    /** 分类提示行：四组各自数量 + 平均提前天数 */
+    public static String phaseHint(List<Group> gs) {
+        if (gs == null || gs.isEmpty()) return "波段阶段分类：等待日K 补齐…";
+        int early = 0, head = 0, body = 0, tail = 0, leadSum = 0, leadN = 0;
+        for (Group g : gs) {
+            switch (g.stage) {
+                case WavePhase.ST_EARLY:
+                    early = g.items.size();
+                    for (Stock s : g.items) if (s.wvLead >= 0) { leadSum += s.wvLead; leadN++; }
+                    break;
+                case WavePhase.ST_HEAD: head = g.items.size(); break;
+                case WavePhase.ST_BODY: body = g.items.size(); break;
+                case WavePhase.ST_TAIL: tail = g.items.size(); break;
+            }
+        }
+        String lead = leadN > 0 ? " · 实测平均提前 " + String.format(Locale.US, "%.1f", (double) leadSum / leadN) + " 日" : "";
+        return "波段阶段分类：早鱼身 " + early + " / 鱼头 " + head + " / 鱼身 " + body
+                + " / 鱼尾 " + tail + lead + " · 点开分别查看";
+    }
+
+    /** 分类里每行的一句话：阶段核心数字，不再靠统一模板 */
+    public static String phaseItemLine(Stock s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(s.name).append("(").append(s.code).append(")");
+        if (!s.sector.isEmpty()) sb.append(" · ").append(s.sector);
+        sb.append("\n   ");
+        if (s.wvStage == WavePhase.ST_EARLY) {
+            sb.append("启动第 ").append(s.wvEarlyDays).append(" 日 · 领先信号 ").append((int) s.wvEarly)
+                    .append("/100 · 近5日 ").append(String.format(Locale.US, "%+.1f", s.wvGain5))
+                    .append("% · 距低点 ").append(String.format(Locale.US, "%+.1f", s.wvRun)).append("%");
+            if (s.wvLead >= 0) sb.append(" · 比鱼身确认提前 ").append(s.wvLead).append(" 日");
+        } else if (s.wvStage == WavePhase.ST_TAIL) {
+            sb.append("乖离 ").append(String.format(Locale.US, "%+.1f", s.wvDev))
+                    .append("% · 3日加速 ").append(String.format(Locale.US, "%+.1f", s.wvAccel))
+                    .append("% · 量比 ").append(String.format(Locale.US, "%.2f", s.kVol5));
+        } else {
+            sb.append("已走 ").append(s.wvDays).append(" 日 · 距低点 ")
+                    .append(String.format(Locale.US, "%+.1f", s.wvRun))
+                    .append("% · 持续度 ").append((int) s.wvScore).append("/100")
+                    .append(" · 回撤 ").append(String.format(Locale.US, "%+.1f", s.wvPull)).append("%");
+        }
+        return sb.toString();
+    }
+
     /** 给个股写板块级提示，供详情弹窗显示 */
     public static Map<String, String> trackHints(List<Band> bands) {
         Map<String, String> m = new LinkedHashMap<>();

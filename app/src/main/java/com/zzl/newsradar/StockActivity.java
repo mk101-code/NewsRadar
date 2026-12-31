@@ -64,7 +64,7 @@ public class StockActivity extends Activity {
 
     private ListView list;
     private Adapter adapter;
-    private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvWave, tvReview, tvResult, tvNews;
+    private TextView tvStatus, tvEmpty, tvRefresh, tvAuto, tvWin, tvWave, tvPhase, tvReview, tvResult, tvNews;
     private TextView navSel, navTest, navRev;
     private View pageList, pageTest, pageReview;
     private LinearLayout trackBoxRef, parentBoxRef;
@@ -241,6 +241,14 @@ public class StockActivity extends Activity {
         tvWave.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tvWave.setOnClickListener(v -> showWaveDialog());
         root.addView(tvWave);
+
+        // v3.1 波段阶段分类：鱼头 / 鱼身 / 鱼尾 + 更早的「早鱼身」，分开单独列
+        tvPhase = Ui.tv(this, "波段阶段分类：等待日K 补齐…", 10.5f, 0xFF7DE2A8, false);
+        tvPhase.setPadding(d(16), 0, d(16), d(8));
+        tvPhase.setSingleLine(true);
+        tvPhase.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvPhase.setOnClickListener(v -> showPhaseDialog());
+        root.addView(tvPhase);
 
         FrameLayout content = new FrameLayout(this);
         content.setLayoutParams(new LinearLayout.LayoutParams(
@@ -832,6 +840,102 @@ public class StockActivity extends Activity {
                 .setView(box).setNegativeButton("关闭", null).show();
     }
 
+    /** v3.1 波段阶段分类：4 个分组 chips 切换，鱼头/鱼身/鱼尾/早鱼身分开列，点行看详情 */
+    private void showPhaseDialog() {
+        final AlertDialog[] holder = new AlertDialog[1];
+        final List<WaveLab.Group> gs = WaveLab.phaseGroups(all);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(d(20), d(16), d(20), d(4));
+
+        box.addView(Ui.tv(this, "波段阶段分类", 17f, Ui.TEXT, true));
+        TextView tip = Ui.tv(this, "鱼头 / 鱼身 / 鱼尾分开列，另加更早的「早鱼身·启动」。"
+                + "全部由同一批真实日K 序列算出，只列已判出阶段的个股（无明显波段不列入）；点任一行看个股详情。",
+                11f, Ui.DIM, false);
+        tip.setLineSpacing(d(3), 1f);
+        tip.setPadding(0, d(8), 0, d(8));
+        box.addView(tip);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        final List<TextView> cs = new ArrayList<>();
+        final int[] cur = {0};
+        final TextView intro = Ui.tv(this, "", 11f, Ui.DIM, false);
+        intro.setLineSpacing(d(3), 1f);
+        intro.setPadding(0, d(10), 0, d(8));
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < gs.size(); i++) {
+            final int idx = i;
+            TextView c = Ui.chip(this, gs.get(i).countLine(),
+                    i == 0 ? Ui.ACCENT : Ui.SUB, i == 0 ? Ui.SELECT : Ui.CARD, 11f);
+            c.setPadding(d(10), d(6), d(10), d(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, d(6), 0);
+            c.setLayoutParams(lp);
+            c.setOnClickListener(v -> {
+                cur[0] = idx;
+                renderPhaseGroup(gs, cur[0], cs, intro, listBox, holder);
+            });
+            cs.add(c);
+            chips.addView(c);
+        }
+        hs.addView(chips);
+        box.addView(hs);
+        box.addView(intro);
+        renderPhaseGroup(gs, 0, cs, intro, listBox, holder);
+
+        ScrollView sc = new ScrollView(this);
+        sc.addView(listBox);
+        int hh = getResources().getDisplayMetrics().heightPixels * 55 / 100;
+        box.addView(sc, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, hh));
+        holder[0] = new AlertDialog.Builder(this)
+                .setView(box).setNegativeButton("关闭", null).show();
+    }
+
+    private void renderPhaseGroup(List<WaveLab.Group> gs, int idx, List<TextView> cs,
+                                  TextView intro, LinearLayout listBox, AlertDialog[] holder) {
+        for (int i = 0; i < cs.size(); i++) {
+            boolean on = i == idx;
+            cs.get(i).setTextColor(on ? Ui.ACCENT : Ui.SUB);
+            cs.get(i).setBackground(Ui.round(on ? Ui.SELECT : Ui.CARD, 11f, this));
+        }
+        WaveLab.Group g = gs.get(idx);
+        intro.setText(g.intro + "\n共 " + g.items.size() + " 只（只含已补齐真实日K 的个股）");
+        listBox.removeAllViews();
+        if (g.items.isEmpty()) {
+            TextView t = Ui.tv(this, "这一组当前没有个股。点「刷新」拉行情并等日K 补齐后再看。",
+                    11.5f, Ui.DIM, false);
+            t.setPadding(0, d(8), 0, 0);
+            listBox.addView(t);
+            return;
+        }
+        int n = 0;
+        for (final Stock s : g.items) {
+            if (n++ >= 60) break;
+            TextView t = Ui.tv(this, WaveLab.phaseItemLine(s), 11.5f,
+                    g.stage == WavePhase.ST_EARLY ? 0xFFE8B96A
+                            : (g.stage == WavePhase.ST_TAIL ? Ui.WARN : 0xFFC3CBD9), false);
+            t.setLineSpacing(d(2), 1f);
+            t.setPadding(0, d(9), 0, d(9));
+            t.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                showDetail(s);
+            });
+            listBox.addView(t);
+            listBox.addView(Ui.line(this, Ui.LINE));
+        }
+        TextView more = Ui.tv(this, "显示前 " + Math.min(60, g.items.size()) + " / " + g.items.size()
+                + " 只 · 点任一行看买入依据与早期信号", 10.5f, Ui.DIM, false);
+        more.setPadding(0, d(8), 0, d(4));
+        listBox.addView(more);
+    }
+
     private void updateNewsLine() {
         if (tvNews == null) return;
         String base = signal.brief();
@@ -972,6 +1076,7 @@ public class StockActivity extends Activity {
         if (tvRefresh != null) tvRefresh.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (tvWin != null) tvWin.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (tvWave != null) tvWave.setVisibility(onList ? View.VISIBLE : View.GONE);
+        if (tvPhase != null) tvPhase.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (newsRow != null) newsRow.setVisibility(onList ? View.VISIBLE : View.GONE);
         if (p == PAGE_REVIEW) {
             renderReview();
@@ -1076,11 +1181,12 @@ public class StockActivity extends Activity {
         }).start();
     }
 
-    /** 出候选前本地汇总一次板块持续波段；纯本地计算，不联网 */
+    /** 出候选前本地汇总一次板块持续波段与四组阶段分类；纯本地计算，不联网 */
     private void refreshWave() {
         bands.clear();
         bands.addAll(WaveLab.scan(all));
         if (tvWave != null) tvWave.setText(WaveLab.hint(bands));
+        if (tvPhase != null) tvPhase.setText(WaveLab.phaseHint(WaveLab.phaseGroups(all)));
         Map<String, String> hints = WaveLab.trackHints(bands);
         for (Stock s : all) {
             String h = hints.get(Sector.sectorOf(s));
@@ -1746,8 +1852,11 @@ public class StockActivity extends Activity {
                     : (s.chgPct < 0 ? Ui.DOWN : Ui.SUB));
             h.price.setTextColor(s.chgPct > 0 ? 0xFFFF8A8A
                     : (s.chgPct < 0 ? 0xFF5FE0AC : Ui.TEXT));
-            String waveTag = s.kOk && s.wvPhase == 2 ? " · 鱼身"
-                    : (s.kOk && s.wvPhase == 3 ? " · 鱼尾慎入" : "");
+            String waveTag = !s.kOk ? ""
+                    : (s.wvStage == WavePhase.ST_EARLY ? " · 早鱼身"
+                    : (s.wvStage == WavePhase.ST_HEAD ? " · 鱼头"
+                    : (s.wvStage == WavePhase.ST_BODY ? " · 鱼身"
+                    : (s.wvStage == WavePhase.ST_TAIL ? " · 鱼尾慎入" : ""))));
             h.tag.setText(s.tag() + (s.sector.isEmpty() ? "" : " · " + s.sector) + waveTag);
             h.tag.setTextColor(s.score >= 72 ? Ui.GOOD
                     : (s.score >= 58 ? Ui.MUTED : Ui.DIM));
@@ -1814,8 +1923,9 @@ public class StockActivity extends Activity {
         }
         if (!s.wvLine.isEmpty()) {
             sb.append("\n【波段阶段 · 鱼身识别】\n").append(s.wvLine).append("\n");
-            sb.append("鱼头=趋势未确立，鱼身=可吃的主升段，鱼尾=赶顶衰竭不选；"
-                    + "均来自真实日K 序列，不含未来数据。\n");
+            sb.append("早鱼身=鱼身确认前的领先信号（更早发现），鱼头=趋势刚启动，"
+                    + "鱼身=可吃的主升段，鱼尾=赶顶衰竭不选；"
+                    + "四组已在选股页「波段阶段分类」分开列，均来自真实日K 序列，不含未来数据。\n");
         }
         if (!s.waveLine.isEmpty()) {
             sb.append("\n【板块持续波段】\n").append(s.waveLine)

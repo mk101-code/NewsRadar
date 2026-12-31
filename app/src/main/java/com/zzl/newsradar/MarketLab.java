@@ -55,6 +55,10 @@ public final class MarketLab {
         int wvPhase, wvDays, wvWeeks;
         double wvScore, wvRun, wvPos, wvSlope, wvAbove, wvPull, wvVolMatch, wvDev, wvAccel;
         String wvLine = "";
+        // v3.1 早期启动（更早发现鱼身）+ 四组阶段归属
+        int wvStage, wvEarlyDays, wvLead;
+        double wvEarly, wvGain5;
+        String wvEarlyLine = "";
         long ts;
     }
 
@@ -235,6 +239,12 @@ public final class MarketLab {
                 s.wvDays = k.wvDays;
                 s.wvWeeks = k.wvWeeks;
                 s.wvLine = k.wvLine;
+                s.wvStage = k.wvStage;
+                s.wvEarly = k.wvEarly;
+                s.wvGain5 = k.wvGain5;
+                s.wvEarlyDays = k.wvEarlyDays;
+                s.wvLead = k.wvLead;
+                s.wvEarlyLine = k.wvEarlyLine;
                 s.kOk = true;
                 s.longLine = "周K 近4周 " + signed(k.wChg) + "% · 连阳 " + k.wUpWeeks + " 周"
                         + " ｜ 月K 近3月 " + signed(k.mChg) + "% · 连阳 " + k.mUpMonths + " 月"
@@ -435,8 +445,21 @@ public final class MarketLab {
         k.wvScore = clamp(sc, 0, 100);
         if (k.wvPhase == 3) k.wvScore = Math.min(k.wvScore, 45);  // 鱼尾不给高分
 
-        String ph = k.wvPhase == 2 ? "鱼身·主升段" : (k.wvPhase == 3 ? "鱼尾·赶顶/衰竭"
-                : (k.wvPhase == 1 ? "鱼头·刚启动" : "无明显波段"));
+        // v3.1 早期启动：同一批真实日K 的领先信号 + 回溯最近 30 日算真实提前天数。
+        // 原 wvPhase 判定阈值完全不动，避免影响既有「波段鱼身」策略与板块持续波段榜。
+        WavePhase.Sig es = WavePhase.signals(b, n);
+        if (es != null) {
+            boolean earlyOk = es.early && es.earlyScore >= WavePhase.EARLY_MIN;
+            k.wvStage = WavePhase.stage(k.wvPhase, earlyOk);
+            k.wvEarly = es.earlyScore;
+            k.wvGain5 = es.gain5;
+            WavePhase.Lead ld = WavePhase.lead(b, n);
+            k.wvEarlyDays = ld.earlyDays;
+            k.wvLead = ld.leadDays;
+            k.wvEarlyLine = WavePhase.earlyLine(es, ld, earlyOk);
+        }
+
+        String ph = WavePhase.NAMES[k.wvStage];
         k.wvLine = ph + " · 已走 " + k.wvDays + " 日 · 距阶段低点 " + signed(k.wvRun) + "%"
                 + " · MA20斜率 " + signed(k.wvSlope) + "%"
                 + " · 近20日在MA20上方 " + (int) (k.wvAbove * 100) + "%"
@@ -445,6 +468,7 @@ public final class MarketLab {
                 + " · 乖离 " + signed(k.wvDev) + "%"
                 + " · 周连阳 " + k.wvWeeks + " 周"
                 + " · 持续度 " + (int) k.wvScore + "/100";
+        if (!k.wvEarlyLine.isEmpty()) k.wvLine += "\n【早期启动】" + k.wvEarlyLine;
     }
 
     private static double clamp(double v, double lo, double hi) {

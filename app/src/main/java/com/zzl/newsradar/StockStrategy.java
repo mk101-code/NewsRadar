@@ -16,7 +16,7 @@ import java.util.Set;
 public final class StockStrategy {
 
     public static final String[] NAMES = {
-            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势", "尾盘确定性", "波段鱼身"};
+            "资金潜伏", "综合评分", "主力抢筹", "放量领涨", "低估值蓝筹", "超跌待反弹", "消息驱动", "长线趋势", "尾盘确定性", "波段鱼身", "早鱼身·抢先"};
 
     public static final String[] DESC = {
             "超大单或主力净流入为正、股价横着不动，资金在悄悄建仓",
@@ -28,7 +28,8 @@ public final class StockStrategy {
             "细分赛道新闻偏多且该因子历史上确实赚钱，才纳入候选",
             "日线多头 + 周K/月K 趋势向上、回撤可控，用真实日K 聚合",
             "按回测实测「扣成本后净赚比例」最高的两种日K形态选票，并给出可执行方案",
-            "用真实日K 识别已走出来的持续波段（鱼身）：趋势确立、台阶上行、回调浅、未赶顶，只吃主升段中段"};
+            "用真实日K 识别已走出来的持续波段（鱼身）：趋势确立、台阶上行、回调浅、未赶顶，只吃主升段中段",
+            "在鱼身正式确认前用领先信号（MA5金叉/20日新高/MA20刚抬头/站稳MA20/温和放量）提前发现，按启动日数排序，越早越前"};
 
     /** 回测自检发现胜率不达标时收紧候选，避免继续按低效规则推票 */
     private static volatile boolean tighten = false;
@@ -86,7 +87,7 @@ public final class StockStrategy {
             // 只有补齐成功才让依赖这些字段的策略参与命中，绝不把 0 当作「没资金」误判
             if ((idx == 0 || idx == 2) && !s.full && !s.fundOk) continue;
             if (idx == 5 && !s.full && !s.kOk) continue;
-            if ((idx == 7 || idx == 8 || idx == 9) && !s.kOk) continue;
+            if ((idx == 7 || idx == 8 || idx == 9 || idx == 10) && !s.kOk) continue;
 
             boolean hit;
             switch (idx) {
@@ -144,6 +145,14 @@ public final class StockStrategy {
                             && (s.pe <= 0 || s.pe < 90);
                     break;
                 }
+                case 10: {
+                    // 早鱼身·抢先：领先信号已出现、鱼身尚未确认、也没赶顶，越早越优先
+                    hit = s.wvStage == WavePhase.ST_EARLY && s.wvEarly >= WavePhase.EARLY_MIN
+                            && s.chgPct > -5 && s.chgPct < 9
+                            && s.amount > 5e7
+                            && (s.pe <= 0 || s.pe < 90);
+                    break;
+                }
                 default:
                     hit = true;
                     break;
@@ -151,7 +160,9 @@ public final class StockStrategy {
             if (!hit) continue;
 
             int base;
-            if (idx == 9) {
+            if (idx == 10) {
+                base = scoreEarly(s);
+            } else if (idx == 9) {
                 base = scoreWave(s);
             } else if (idx == 8) {
                 base = scoreCertain(s);
@@ -198,6 +209,8 @@ public final class StockStrategy {
         Collections.sort(out, new Comparator<Stock>() {
             @Override
             public int compare(Stock a, Stock b) {
+                // 早鱼身按「启动第几日」优先，越早发现越靠前，其次才看综合分
+                if (idx == 10 && a.wvEarlyDays != b.wvEarlyDays) return a.wvEarlyDays - b.wvEarlyDays;
                 if (b.score != a.score) return b.score - a.score;
                 return Double.compare(b.chgPct, a.chgPct);
             }
@@ -338,6 +351,19 @@ public final class StockStrategy {
         return clamp(48 + raw * 0.8, 5, 96);
     }
 
+    /** 早鱼身：越早启动、领先信号越干净越高；已走太久或乖离偏大扣分 */
+    private static int scoreEarly(Stock s) {
+        double raw = s.wvEarly * 0.45;
+        if (s.wvEarlyDays <= 3) raw += 9;
+        else if (s.wvEarlyDays <= 7) raw += 5;
+        else if (s.wvEarlyDays > 15) raw -= 5;
+        raw += clamp(10 + s.wvPull, 0, 8);
+        raw -= Math.max(0, s.wvDev - 6) * 1.2;
+        if (s.chgPct >= -2 && s.chgPct <= 4) raw += 4;
+        else if (s.chgPct >= 7) raw -= 5;
+        return clamp(40 + raw, 5, 96);
+    }
+
     /** 波段鱼身：按「趋势持续性」打分，越像台阶式主升段越高，赶顶特征一律扣分 */
     private static int scoreWave(Stock s) {
         double raw = 0;
@@ -394,6 +420,17 @@ public final class StockStrategy {
      */
     private static String execPlan(Stock s, int idx) {
         if (s.price <= 0) return "";
+        if (idx == 10) {
+            TradePlan.Plan p = TradePlan.plan(s, 1); // 按波段 10 日量级
+            double ma20 = s.kMa20 > 0 ? s.kMa20 : s.price * 0.92;
+            return "抢早鱼身：启动第 " + s.wvEarlyDays + " 日（领先信号 " + (int) s.wvEarly
+                    + "/100），先小仓在 " + fmt(p.buy, 2) + " 附近试；"
+                    + "收盘跌回 MA20 约 " + fmt(ma20, 2) + " 下方连续 2 日视为启动失败离场，"
+                    + "或 " + fmt(p.stop, 2) + "(-" + fmt(p.stopPct, 1) + "%) 止损；"
+                    + "日后确认鱼身再加，目标 " + fmt(p.target, 2) + "(+" + fmt(p.targetPct, 1)
+                    + "%，盈亏比 " + fmt(p.rr, 1) + ":1)；"
+                    + "提前介入的代价见回测页「鱼身启动」规则，胜率≠收益。";
+        }
         if (idx == 9) {
             TradePlan.Plan p = TradePlan.plan(s, 1); // 鱼身按波段 10 日量级
             double ma5 = s.kMa5 > 0 ? s.kMa5 : s.price * 0.98;
@@ -487,6 +524,15 @@ public final class StockStrategy {
     }
 
     private static String advice(Stock s, int sc, int idx, double news, double event, double pulseBoost) {
+        if (idx == 10) {
+            String w = sc >= 72 ? "早鱼身·强启动" : (sc >= 58 ? "早鱼身·可小仓" : "早鱼身·观察");
+            StringBuilder wb = new StringBuilder(w);
+            if (s.wvEarlyDays <= 3) wb.append("；启动第 ").append(s.wvEarlyDays).append(" 日,最早一批");
+            if (s.wvLead >= 0) wb.append("；实测提前 ").append(s.wvLead).append(" 日");
+            if (news >= 4) wb.append("；消息面加分");
+            else if (news <= -4) wb.append("；消息面拖累");
+            return wb.toString();
+        }
         if (idx == 9) {
             // 开头不带空格，让卡片 tag 直接显示「鱼身·…」作为阶段提示
             String w = sc >= 72 ? "鱼身·持续" : (sc >= 58 ? "鱼身·可进场" : "鱼身·观察");
@@ -536,6 +582,10 @@ public final class StockStrategy {
         if (idx == 9) sb.append("【鱼身】已走 ").append(s.wvDays).append(" 日 · 持续度 ")
                 .append((int) s.wvScore).append("/100 · 距低点 ").append(signed(s.wvRun))
                 .append("% · 回撤 ").append(signed(s.wvPull)).append("% ｜ ");
+        if (idx == 10) sb.append("【早鱼身】启动第 ").append(s.wvEarlyDays)
+                .append(" 日 · 领先信号 ").append((int) s.wvEarly).append("/100")
+                .append(s.wvLead >= 0 ? " · 比鱼身确认提前 " + s.wvLead + " 日" : " · 鱼身尚未确认")
+                .append(" ｜ ");
         if (!s.pulseText.isEmpty()) sb.append("【异动】").append(s.pulseText).append(" · ");
         if (!s.sector.isEmpty()) sb.append(s.sector).append(" · ");
         if (sig != null && sig.count > 0 && !s.sector.isEmpty()) {

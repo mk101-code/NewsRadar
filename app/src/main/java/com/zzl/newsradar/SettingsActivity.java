@@ -24,8 +24,8 @@ import java.util.Locale;
 /** 设置 / 关于 / 更新日志 */
 public class SettingsActivity extends Activity {
 
-    private static final String VERSION = "3.0";
-    private static final int BUILD = 21;
+    private static final String VERSION = "3.1";
+    private static final int BUILD = 22;
 
     private TextView cacheValue;
     private final TextView[] winChips = new TextView[3];
@@ -220,7 +220,12 @@ public class SettingsActivity extends Activity {
         // ---------------- 更新日志
         box.addView(sectionTitle("更新日志"));
         LinearLayout s4 = card();
-        s4.addView(logTitle("v3.0  build " + BUILD));
+        s4.addView(logTitle("v3.1  build " + BUILD));
+        s4.addView(logBody("· 更快发现鱼身：旧口径要等 MA20 斜率 >1%、距低点涨 ≥12%、已走 ≥8 日才确认，属于右侧确认必然滞后。新增 WavePhase 领先信号（MA5 上穿 MA10 / 近3日创20日新高 / MA20 刚抬头 / 连续站稳 MA20 / 温和放量 / 涨幅未赶顶），在鱼身正式确认前报「早鱼身·启动」，并回溯最近 30 个交易日算出「比鱼身确认提前几日」的真实提前量\n"
+                + "· 鱼头 / 鱼身 / 鱼尾 / 早鱼身分成 4 个互斥组，单独列进选股页「波段阶段分类」弹窗：分组 chips 切换、按启动日数或持续度排序、点任一行看个股详情；列表卡片与详情弹窗同步标注阶段\n"
+                + "· 新增第 11 个选股策略「早鱼身·抢先」：只收领先信号已出现、鱼身未确认、未赶顶的票，按「启动第几日」优先排序，执行方案给「小仓试、跌回 MA20 连续 2 日视为启动失败、确认鱼身再加」\n"
+                + "· 回测新增第 8 条规则「鱼身启动」，用真实历史日K 检验提前介入的 5/10 日延续率与扣成本净赚，和「鱼身延续」规则对照；提前发现≠更赚钱，不为求早虚增胜率。领先信号全部只用信号日及之前的日K，无未来函数"));
+        s4.addView(logTitle("v3.0  build 21"));
         s4.addView(logBody("· 修复「3 日短线买卖点全市场一个样」：原先是买点=现价下方 1%、止损 -3%、目标 +5% 的固定模板，不是量化。现改为按每只票的真实日K 波动逐只算，同周期不同票数值不同，详情页给【计算依据】\n"
                 + "· 新增 TradePlan：用近14日真实波幅 ATR14、近20日最高/最低、MA5/MA20、20日平均振幅（由 250 根真实日K 算出），回踩买点=0.35×波动并贴 MA5 支撑，止损=1.3×波动且不破近20日低/MA20，目标按 2:1 盈亏比并贴前高压力；周期只给止损上限与目标量级\n"
                 + "· 第 9/10 策略的可执行方案里固定 +2% 止盈 / -1% 止损 / -6% 离场也改为按本股 ATR 生成；复盘页不再写「下方 1%、-3%、+5%」\n"

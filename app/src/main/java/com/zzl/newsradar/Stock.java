@@ -87,6 +87,13 @@ public class Stock {
     public int wvWeeks;          // 近 8 周连阳数
     public String wvLine = "";   // 波段阶段与持续度依据
     public String waveLine = ""; // 所属赛道的板块级持续波段提示
+    /** v3.1 早期启动：更早发现鱼身 + 四组阶段归属（kOk 为真才有效） */
+    public int wvStage = 0;      // 0 无明显 / 1 早鱼身 / 2 鱼头 / 3 鱼身 / 4 鱼尾
+    public double wvEarly;       // 领先信号分 0~100
+    public double wvGain5;       // 近 5 日涨幅 %（早期启动力度）
+    public int wvEarlyDays;      // 启动至今交易日数
+    public int wvLead = -1;      // 回溯实测：比旧口径鱼身确认提前几日，-1 未确认
+    public String wvEarlyLine = ""; // 早期信号与提前量依据
 
     public String secid() {
         return market == 1 ? "1." + code : "0." + code;
